@@ -637,6 +637,97 @@ pose = [0.0, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0]
             exported = yaml.safe_load(written["left"].read_text(encoding="utf-8"))
             self.assertEqual(exported["robot_cfg"]["kinematics"]["urdf_path"], "custom/openarm.urdf")
 
+    def test_wholepath_stationary_reports_stalled_and_executed_steps(self):
+        from evoab.envs.protocol.contracts import (
+            ArmControlCapabilities,
+            ArmDescription,
+            ArmState,
+            EnvironmentDescription,
+            EnvironmentState,
+            PathCommand,
+            StepReceipt,
+        )
+        from evoab.tools.gripper.contracts import StationaryRequest
+        from evoab.tools.gripper.motion import MotionExecutor
+
+        opening_model = {
+            "command_offset_m": 0.0,
+            "command_scale_m": 0.0888,
+            "min_opening_m": 0.0,
+            "max_opening_m": 0.0888,
+        }
+
+        class _WholepathStallBackend:
+            def __init__(self):
+                self.description = EnvironmentDescription(
+                    arms=[
+                        ArmDescription(
+                            name="right",
+                            control_frame="grasp_site",
+                            grasp_site_description="finger midpoint",
+                            rotation_radius_m=0.1,
+                            joint_names=[f"j{i}" for i in range(6)],
+                            control=ArmControlCapabilities(commands=["joints", "pose"]),
+                        )
+                    ],
+                    cameras=[],
+                    control_frequency_hz=25,
+                    max_episode_steps=100,
+                    metadata={
+                        "motion_execution": "wholepath",
+                        "motion_parameters": {"max_step_m": 0.02},
+                        "gripper_opening_models": {"right": opening_model},
+                    },
+                )
+                self._state = EnvironmentState(
+                    arms={
+                        "right": ArmState(
+                            control_pose=Pose(position=(0.2, -0.2, 0.8), quaternion=(1.0, 0.0, 0.0, 0.0)),
+                            joints=[0.0] * 6,
+                            gripper=0.65,
+                            gripper_command=0.65,
+                            metadata={"gripper_opening_m": 0.058},
+                        )
+                    },
+                    state_version=0,
+                    native_steps=0,
+                )
+
+            def read_state(self):
+                return self._state
+
+            def step_path(self, command: PathCommand) -> StepReceipt:
+                self._state = EnvironmentState(
+                    arms={
+                        "right": ArmState(
+                            control_pose=self._state.arms["right"].control_pose,
+                            joints=[0.0] * 6,
+                            gripper=0.48,
+                            gripper_command=0.0,
+                            metadata={"gripper_opening_m": 0.043},
+                        )
+                    },
+                    state_version=1,
+                    native_steps=8,
+                )
+                return StepReceipt(
+                    accepted=True,
+                    state=self._state,
+                    diagnostics={"opening_statuses": {"right": "stalled"}, "steps": 8},
+                    stop_confirmed=True,
+                )
+
+        executor = MotionExecutor(_WholepathStallBackend())
+        fb = executor.stationary(
+            StationaryRequest(arms=["right"], grippers={"right": 0.0}, max_steps=24, closing_arms={"right"})
+        )
+        self.assertEqual(fb["execution"], "wholepath_joint_hold")
+        self.assertEqual(fb["stop_reason"], "opening_stalled")
+        self.assertEqual(fb["steps_executed"], 8)
+        self.assertEqual(fb["executed_native_steps"], 8)
+        self.assertEqual(fb["arms"]["right"]["opening_status"], "stalled")
+        self.assertFalse(fb["arms"]["right"]["opening_reached"])
+
     def test_missing_curobo_raises_clear_runtime_error_at_instantiation(self):
         cfg = CuRoboConfig(
             arms={"left": CuRoboArmConfig(robot_config_path=Path("left.yml"))},

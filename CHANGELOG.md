@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Propagate backend-reported `opening_statuses` (`stalled`) and real executed
+  native step counts in `wholepath` motion and gripper feedback
+  (`evoab/tools/gripper/motion.py`), so stationary gripper holds on objects
+  report `stop_reason="opening_stalled"` instead of `max_steps` with
+  `steps_executed=1`.
+
 - Streamline the core runtime, perception, and packaging surface around the
   single-agent multi-embodiment / multi-simulator loop:
   - Removed the multi-scheduler execution layer (`evoab/runtime/{scheduler,parallel,replanning,serial,correlation}.py`),
