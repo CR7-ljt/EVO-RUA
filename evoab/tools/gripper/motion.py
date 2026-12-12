@@ -501,7 +501,7 @@ class MotionExecutor:
                             "actual_gripper": state.arms[name].gripper, "gripper_command_submitted": steps > 0,
                             "opening_reached": None, "opening_status": "not_requested"}
                      for name, tracker in trackers.items()},
-            "steps_executed": int(receipt.accepted), "requested_max_steps": request.max_steps,
+            "steps_executed": steps if steps > 0 else int(receipt.accepted), "requested_max_steps": request.max_steps,
             "executed_native_steps": steps, "pose_reached": pose_reached,
             "stop_reason": reason, "stop_evidence": evidence, "no_execution": steps == 0,
         }
@@ -529,7 +529,17 @@ class MotionExecutor:
             opening.update(state.arms[name], advanced=receipt.accepted)
         reason, evidence = self._path_outcome(receipt)
         executed = state.native_steps - start.native_steps
-        settled = {name: _settled(openings[name]) for name in openings}
+        diag_opening_statuses = receipt.diagnostics.get("opening_statuses")
+        settled = {}
+        for name in openings:
+            item = _settled(openings[name])
+            if (
+                isinstance(diag_opening_statuses, Mapping)
+                and item.get("opening_reached") is False
+                and diag_opening_statuses.get(name) == "stalled"
+            ):
+                item = {**item, "opening_status": "stalled"}
+            settled[name] = item
         if reason is None:
             if not grippers:
                 reason = "requested_step_budget"
@@ -550,7 +560,8 @@ class MotionExecutor:
                                {"opening_reached": None, "opening_status": "unavailable"})}
                      for name, value in grippers.items()},
             "hold_reports": receipt.diagnostics.get("hold_reports", {}),
-            "requested_max_steps": steps, "requested_duration_s": duration, "steps_executed": int(receipt.accepted),
+            "requested_max_steps": steps, "requested_duration_s": duration,
+            "steps_executed": executed if executed > 0 else int(receipt.accepted),
             "executed_native_steps": executed, "stop_reason": reason,
             "stop_evidence": evidence, "no_execution": executed == 0,
         }
