@@ -1,9 +1,13 @@
 """Build a mobile H1 Pro scene from the pinned PhyAgentOS MJCF and meshes."""
 
+from __future__ import annotations
+
 from pathlib import Path
+from typing import TYPE_CHECKING
 import xml.etree.ElementTree as ET
 
-import mujoco
+if TYPE_CHECKING:
+    import mujoco
 
 
 REVISION = "caa04ebd32a4cfb8460a1426bf34d6ce08e8a78a"
@@ -17,6 +21,8 @@ GRASP_X = .181
 
 
 def build_model(native_root: Path) -> mujoco.MjModel:
+    import mujoco
+
     directory = native_root / "assets" / "mjcf"
     robot = ET.parse(directory / "H1_PRO.xml").getroot()
     assets = {mesh.get("file"): (directory / mesh.get("file")).read_bytes() for mesh in robot.findall("./asset/mesh")}

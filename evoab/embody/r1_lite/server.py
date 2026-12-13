@@ -10,12 +10,10 @@ import select
 import subprocess
 import threading
 import time
-import tomllib
-
 from evoab.embody.r1_lite import HARDWARE
 from evoab.embody.runtime import run_episode_server
 
-from .adapter import DispatchRefused, HardwareConfig, R1LiteHardware
+from .adapter import DispatchRefused, HardwareConfig, R1LiteHardware, load_hardware_config
 
 
 class RosProcess:
@@ -107,10 +105,7 @@ def main(argv: list[str] | None = None) -> None:
         parser.add_argument("--ros-python", type=Path, default=Path("/usr/bin/python3"))
 
     def _build(args: argparse.Namespace) -> R1LiteHardware:
-        config = HardwareConfig.model_validate(tomllib.loads(args.hardware_config.read_text(encoding="utf-8")))
-        if config.kinematics is not None:
-            urdf = args.hardware_config.parent / config.kinematics.urdf.expanduser()
-            config = config.model_copy(update={"kinematics": config.kinematics.model_copy(update={"urdf": urdf})})
+        config = load_hardware_config(args.hardware_config)
         transport = RosProcess(args.ros_python, config, motion=args.enable_motion, camera_topics={})
         camera_transport = RosProcess(args.ros_python, config, motion=False, cameras_only=True)
         try:

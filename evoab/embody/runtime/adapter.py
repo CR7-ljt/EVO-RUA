@@ -344,7 +344,9 @@ class RobotEpisodeAdapter:
 
         self.gripper_targets.update(grippers)
         self._sent_grippers.update(sent_grippers)
-        self.steps += 1
+        raw_executed = diagnostics.get("executed_steps", 1)
+        executed_steps = raw_executed if isinstance(raw_executed, int) and not isinstance(raw_executed, bool) and raw_executed >= 1 else 1
+        self.steps += executed_steps
         self.state_version += 1
         stop_confirmed = receipt.stop_confirmed if self.topology.physical_hardware else True
         return StepReceipt(
@@ -548,6 +550,7 @@ class RobotEpisodeAdapter:
                 held_targets[side] = target
                 held_poses[side] = poses[side].model_dump(mode="json")
                 arm_targets[side] = ArmStepTarget(
+                    pose=poses[side] if self._arm_topology[side].pose_native else None,
                     joints=list(target.joints),
                     gripper=target.gripper,
                     send_gripper=True,
@@ -585,16 +588,40 @@ class RobotEpisodeAdapter:
             if validation_failure is not None:
                 return rejected_plan_path(validation_failure, self.read_state())
 
+            needs_waypoint_fk = any(
+                self._arm_topology[side].pose_native for side in moving_targets
+            )
+            fk_fn = (
+                self.kinematics.fk
+                if self.kinematics is not None
+                else getattr(self.planner, "fk", None)
+            )
+            if needs_waypoint_fk and not callable(fk_fn):
+                raise RequestRejected(
+                    "Pose-native whole-path planning requires a KinematicsModel to resolve waypoint poses"
+                )
+
             waypoints: list[DriverStepCommand] = []
             last_index = len(plan.waypoints) - 1
             for index, joint_frame in enumerate(plan.waypoints):
                 is_final = index == last_index
+                fk_poses = fk_fn(joint_frame) if (needs_waypoint_fk and not is_final) else None
                 wp_arms: dict[str, ArmStepTarget] = {}
                 for side in self._arm_topology:
                     held = side in held_targets
+                    pose_native = self._arm_topology[side].pose_native
                     gripper = grippers[side] if is_final else self.gripper_targets[side]
+                    if held:
+                        wp_pose = poses[side] if pose_native else None
+                    elif is_final:
+                        wp_pose = moving_targets[side].pose
+                    elif pose_native:
+                        assert fk_poses is not None
+                        wp_pose = fk_poses[side]
+                    else:
+                        wp_pose = None
                     wp_arms[side] = ArmStepTarget(
-                        pose=moving_targets[side].pose if (is_final and not held) else None,
+                        pose=wp_pose,
                         joints=list(joint_frame[side]),
                         gripper=gripper,
                         send_gripper=is_final,

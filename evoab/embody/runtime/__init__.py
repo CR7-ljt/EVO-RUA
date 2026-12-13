@@ -29,6 +29,10 @@ from .curobo_planner import (
     CuRoboArmConfig,
     CuRoboConfig,
     CuRoboMotionPlanner,
+    box_to_spheres,
+    capsule_to_spheres,
+    pose_compose,
+    pose_inverse,
 )
 from .protocols import CameraDriver, KinematicsModel, MotionDriver, MotionPlanner, TaskEvaluator
 from .registration import build_hardware_integration_spec
@@ -61,7 +65,11 @@ __all__ = [
     "RobotTopology",
     "TaskEvaluator",
     "Workspace",
+    "box_to_spheres",
     "build_hardware_integration_spec",
+    "capsule_to_spheres",
+    "pose_compose",
+    "pose_inverse",
     "rejected_ik_step",
     "rejected_plan_path",
     "run_episode_server",

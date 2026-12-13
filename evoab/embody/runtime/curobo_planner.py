@@ -1,29 +1,155 @@
 """Optional GPU-parallel cuRobo multi-seed IK and collision-free trajectory planner.
 
 Implements both ``KinematicsModel`` and ``MotionPlanner`` for Plane C
-(``RobotEpisodeAdapter``). Native ``torch`` and ``curobo`` dependencies are
-imported lazily only when a real cuRobo backend is instantiated, so offline CLI
-validation and non-GPU robots never require CUDA or cuRobo.
+(``RobotEpisodeAdapter``) as well as simulated embodiment adapters. Native
+``torch`` and ``curobo`` dependencies are imported lazily only when a real
+cuRobo backend is instantiated, so offline CLI validation and non-GPU robots
+never require CUDA or cuRobo.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import math
 from pathlib import Path
+import tempfile
 import time
 from typing import Any, Literal, Protocol
+import xml.etree.ElementTree as ET
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from evoab.envs.protocol.contracts import FiniteFloat, Pose, PosePathFailure, Vector3
+from evoab.envs.protocol.contracts import FiniteFloat, Pose, PosePathFailure
 
 from .contracts import PlannedPath, PlanningFailure
 
 
+def capsule_to_spheres(
+    start: tuple[float, float, float],
+    end: tuple[float, float, float],
+    radius: float,
+    *,
+    max_spacing_ratio: float = 0.65,
+) -> list[dict[str, Any]]:
+    """Sample overlapping spheres along a capsule axis to match its swept envelope."""
+    if radius <= 0:
+        raise ValueError("Capsule radius must be positive")
+    if max_spacing_ratio <= 0:
+        raise ValueError("max_spacing_ratio must be positive")
+    length = math.dist(start, end)
+    if length <= 1e-6:
+        return [{"center": [round(v, 6) for v in start], "radius": round(radius, 6)}]
+    max_spacing = radius * max_spacing_ratio
+    count = max(2, math.ceil(length / max_spacing) + 1)
+    spheres: list[dict[str, Any]] = []
+    for index in range(count):
+        alpha = index / (count - 1)
+        center = [round(a + (b - a) * alpha, 6) for a, b in zip(start, end)]
+        spheres.append({"center": center, "radius": round(radius, 6)})
+    return spheres
+
+
+def box_to_spheres(
+    center: tuple[float, float, float],
+    half_extents: tuple[float, float, float],
+    *,
+    max_spacing_ratio: float = 0.75,
+) -> list[dict[str, Any]]:
+    """Fill an axis-aligned link-local box envelope with inscribed overlapping spheres."""
+    if any(h <= 0 for h in half_extents):
+        raise ValueError("Box half_extents must be positive")
+    if max_spacing_ratio <= 0:
+        raise ValueError("max_spacing_ratio must be positive")
+    cx, cy, cz = center
+    hx, hy, hz = half_extents
+    radius = min(hx, hy, hz)
+    axes: list[list[float]] = []
+    for half in (hx, hy, hz):
+        span = max(0.0, half - radius)
+        if span <= 1e-6:
+            axes.append([0.0])
+        else:
+            step = radius * max_spacing_ratio
+            count = max(2, math.ceil(2.0 * span / step) + 1)
+            axes.append([-span + 2.0 * span * idx / (count - 1) for idx in range(count)])
+    spheres: list[dict[str, Any]] = []
+    for dx in axes[0]:
+        for dy in axes[1]:
+            for dz in axes[2]:
+                spheres.append({
+                    "center": [round(cx + dx, 6), round(cy + dy, 6), round(cz + dz, 6)],
+                    "radius": round(radius, 6),
+                })
+    return spheres
+
+
+def _normalize_quat(q: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    w, x, y, z = q
+    norm = math.sqrt(w * w + x * x + y * y + z * z)
+    if norm <= 1e-12:
+        raise ValueError("Quaternion must be non-zero")
+    w, x, y, z = w / norm, x / norm, y / norm, z / norm
+    if w < 0.0:
+        return (-w, -x, -y, -z)
+    return (w, x, y, z)
+
+
+def _quat_multiply(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return _normalize_quat((
+        aw * bw - ax * bx - ay * by - az * bz,
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+    ))
+
+
+def _quat_rotate(
+    q: tuple[float, float, float, float],
+    v: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    w, qx, qy, qz = _normalize_quat(q)
+    vx, vy, vz = v
+    # t = 2 * cross(q_xyz, v)
+    tx = 2.0 * (qy * vz - qz * vy)
+    ty = 2.0 * (qz * vx - qx * vz)
+    tz = 2.0 * (qx * vy - qy * vx)
+    return (
+        vx + w * tx + (qy * tz - qz * ty),
+        vy + w * ty + (qz * tx - qx * tz),
+        vz + w * tz + (qx * ty - qy * tx),
+    )
+
+
+def pose_compose(first: Pose, second: Pose) -> Pose:
+    """Return ``T_first * T_second`` for rigid-body SE(3) transforms."""
+    q1 = _normalize_quat(tuple(float(v) for v in first.quaternion))
+    q2 = _normalize_quat(tuple(float(v) for v in second.quaternion))
+    p1 = tuple(float(v) for v in first.position)
+    p2 = tuple(float(v) for v in second.position)
+    rotated = _quat_rotate(q1, p2)
+    return Pose(
+        position=(p1[0] + rotated[0], p1[1] + rotated[1], p1[2] + rotated[2]),
+        quaternion=_quat_multiply(q1, q2),
+    )
+
+
+def pose_inverse(transform: Pose) -> Pose:
+    """Return ``(T_transform)^{-1}`` for a rigid-body SE(3) transform."""
+    w, x, y, z = _normalize_quat(tuple(float(v) for v in transform.quaternion))
+    q_inv = (w, -x, -y, -z)
+    px, py, pz = (float(v) for v in transform.position)
+    rx, ry, rz = _quat_rotate(q_inv, (-px, -py, -pz))
+    return Pose(position=(rx, ry, rz), quaternion=q_inv)
+
+
 class CuboidObstacle(BaseModel):
-    """Static axis-aligned or oriented cuboid obstacle in the planner base frame."""
+    """Static axis-aligned or oriented cuboid obstacle in a reference frame."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -48,9 +174,15 @@ class CuboidObstacle(BaseModel):
             raise ValueError("Cuboid pose quaternion must be non-zero")
         return self
 
+    def in_base_frame(self, world_from_base: Pose) -> CuboidObstacle:
+        """Express a world-frame cuboid in ``base`` coordinates via ``T_base_from_world``."""
+        obs_world = Pose(position=self.pose[:3], quaternion=self.pose[3:])
+        obs_base = pose_compose(pose_inverse(world_from_base), obs_world)
+        return self.model_copy(update={"pose": (*obs_base.position, *obs_base.quaternion)})
+
 
 class CuRoboArmConfig(BaseModel):
-    """Per-arm cuRobo robot configuration (URDF, collision spheres YAML, links)."""
+    """Per-arm cuRobo robot configuration (URDF, collision spheres YAML, links, offsets)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -59,6 +191,8 @@ class CuRoboArmConfig(BaseModel):
     base_link: str | None = None
     ee_link: str | None = None
     joint_names: list[str] | None = None
+    lock_joints: dict[str, FiniteFloat] | None = None
+    tool_pose_offset: Pose | None = None
 
     def resolve_paths(self, base_dir: Path) -> CuRoboArmConfig:
         updates: dict[str, Any] = {}
@@ -92,6 +226,7 @@ class CuRoboConfig(BaseModel):
     use_cuda_graph: bool = True
     warmup: bool = True
     max_plan_attempts: int = Field(default=2, ge=1, le=10)
+    max_world_cuboids: int = Field(default=16, ge=1, le=256)
     table_height_z: FiniteFloat | None = None
     table_extent_xy_m: tuple[FiniteFloat, FiniteFloat] = (2.5, 2.5)
     table_thickness_m: FiniteFloat = Field(default=0.05, gt=0.001, le=1.0)
@@ -172,6 +307,128 @@ def _map_curobo_failure(status: str) -> str:
     return "planning_failed"
 
 
+def _sanitize_urdf_for_curobo(urdf_path: Path, default_velocity: float = 3.14) -> tuple[Path, Path | None]:
+    """Return a cuRobo-compatible URDF path, fixing CAD-exported ``velocity="0"`` active joints in a temp copy."""
+    if not urdf_path.is_file():
+        return urdf_path, None
+    tree = ET.parse(urdf_path)
+    root = tree.getroot()
+    positive_vel: dict[str, str] = {}
+    positive_eff: dict[str, str] = {}
+    needs_patch = False
+    for joint in root.findall("joint"):
+        if joint.attrib.get("type") == "fixed":
+            continue
+        limit = joint.find("limit")
+        if limit is None:
+            continue
+        name = joint.attrib.get("name", "")
+        vel = float(limit.attrib.get("velocity", "0") or 0.0)
+        eff = float(limit.attrib.get("effort", "0") or 0.0)
+        if vel > 0.0:
+            positive_vel[name] = limit.attrib["velocity"]
+        else:
+            needs_patch = True
+        if eff > 0.0:
+            positive_eff[name] = limit.attrib["effort"]
+
+    if not needs_patch:
+        return urdf_path, None
+
+    urdf_dir = urdf_path.resolve().parent
+    for joint in root.findall("joint"):
+        if joint.attrib.get("type") == "fixed":
+            continue
+        limit = joint.find("limit")
+        if limit is None:
+            continue
+        name = joint.attrib.get("name", "")
+        mirror = (
+            "right_" + name.removeprefix("left_")
+            if name.startswith("left_")
+            else ("left_" + name.removeprefix("right_") if name.startswith("right_") else "")
+        )
+        if float(limit.attrib.get("velocity", "0") or 0.0) <= 0.0:
+            limit.set("velocity", positive_vel.get(mirror, f"{default_velocity:g}"))
+        if float(limit.attrib.get("effort", "0") or 0.0) <= 0.0 and mirror in positive_eff:
+            limit.set("effort", positive_eff[mirror])
+
+    for mesh in root.findall(".//mesh"):
+        filename = mesh.attrib.get("filename", "")
+        if filename and "://" not in filename and not Path(filename).is_absolute():
+            mesh.set("filename", str((urdf_dir / filename).resolve()))
+
+    fd, tmp_name = tempfile.mkstemp(prefix="evoab_curobo_", suffix=".urdf")
+    tmp_path = Path(tmp_name)
+    try:
+        with open(fd, "wb") as handle:
+            tree.write(handle, encoding="utf-8", xml_declaration=True)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return tmp_path, tmp_path
+
+
+def _filter_urdf_lock_joints(
+    urdf_path: Path,
+    base_link: str,
+    target_links: Sequence[str],
+    lock_joints: Mapping[str, float],
+) -> dict[str, float]:
+    """Keep only non-fixed lock_joints that appear in the URDF kinematic subtree from base_link."""
+    if not lock_joints or not urdf_path.is_file():
+        return dict(lock_joints)
+    root = ET.parse(urdf_path).getroot()
+    by_child: dict[str, ET.Element] = {}
+    for joint in root.findall("joint"):
+        child_el = joint.find("child")
+        if child_el is not None and "link" in child_el.attrib:
+            by_child[child_el.attrib["link"]] = joint
+
+    subtree_active_joints: set[str] = set()
+    for link in target_links:
+        cursor = link
+        visited: set[str] = set()
+        while cursor != base_link and cursor in by_child and cursor not in visited:
+            visited.add(cursor)
+            joint = by_child[cursor]
+            if joint.attrib.get("type") != "fixed":
+                subtree_active_joints.add(joint.attrib["name"])
+            parent_el = joint.find("parent")
+            if parent_el is None or "link" not in parent_el.attrib:
+                break
+            cursor = parent_el.attrib["link"]
+    return {name: float(val) for name, val in lock_joints.items() if name in subtree_active_joints}
+
+
+def _fold_nearest_equivalent(
+    joints: Sequence[float],
+    reference: Sequence[float],
+    lowers: Sequence[float] | None,
+    uppers: Sequence[float] | None,
+) -> list[float]:
+    """Fold 2*pi-periodic revolute solutions to the turn closest to ``reference`` within limits."""
+    if lowers is None or uppers is None:
+        return [float(v) for v in joints]
+    two_pi = 2.0 * math.pi
+    folded: list[float] = []
+    for q, ref, lo, hi in zip(joints, reference, lowers, uppers):
+        q_f, ref_f, lo_f, hi_f = float(q), float(ref), float(lo), float(hi)
+        if hi_f - lo_f < two_pi:
+            folded.append(q_f)
+            continue
+        best = q_f
+        best_dist = abs(q_f - ref_f)
+        k_center = round((ref_f - q_f) / two_pi)
+        for k in (k_center - 1, k_center, k_center + 1):
+            cand = q_f + k * two_pi
+            if lo_f + 1e-4 <= cand <= hi_f - 1e-4 and abs(cand - ref_f) < best_dist - 1e-6:
+                best = cand
+                best_dist = abs(cand - ref_f)
+        folded.append(best)
+    return folded
+
+
 def _build_curobo_arm_backend(side: str, arm_cfg: CuRoboArmConfig, config: CuRoboConfig) -> ArmPlannerBackend:
     """Lazily import torch and cuRobo 2.0 and construct a GPU-backed arm backend."""
     try:
@@ -209,9 +466,29 @@ def _build_curobo_arm_backend(side: str, arm_cfg: CuRoboArmConfig, config: CuRob
         cspace = dict(kinematics_cfg.get("cspace", {}))
         cspace["joint_names"] = list(arm_cfg.joint_names)
         kinematics_cfg["cspace"] = cspace
+    if arm_cfg.lock_joints is not None:
+        kinematics_cfg["lock_joints"] = {k: float(v) for k, v in arm_cfg.lock_joints.items()}
+    if kinematics_cfg.get("lock_joints") and kinematics_cfg.get("urdf_path"):
+        target_links = [
+            *(kinematics_cfg.get("tool_frames") or ()),
+            *(kinematics_cfg.get("collision_link_names") or ()),
+        ]
+        filtered_locks = _filter_urdf_lock_joints(
+            Path(str(kinematics_cfg["urdf_path"])),
+            str(kinematics_cfg["base_link"]),
+            target_links,
+            kinematics_cfg["lock_joints"],
+        )
+        if filtered_locks:
+            kinematics_cfg["lock_joints"] = filtered_locks
+        else:
+            kinematics_cfg.pop("lock_joints", None)
+    temp_urdf: Path | None = None
+    if kinematics_cfg.get("urdf_path"):
+        patched_urdf, temp_urdf = _sanitize_urdf_for_curobo(Path(str(kinematics_cfg["urdf_path"])))
+        kinematics_cfg["urdf_path"] = str(patched_urdf)
     robot_dict = {"robot_cfg": {**robot_dict, "kinematics": kinematics_cfg}}
 
-    scene_model: Any = None
     cuboids: list[Any] = []
     if config.world_config_path is not None:
         world_yaml = dict(load_yaml(str(config.world_config_path)))
@@ -220,12 +497,16 @@ def _build_curobo_arm_backend(side: str, arm_cfg: CuRoboArmConfig, config: CuRob
     extra_world = config.build_world_dict()
     for name, item in (extra_world.get("cuboid") or {}).items():
         cuboids.append(Cuboid(name=str(name), dims=list(item["dims"]), pose=list(item["pose"])))
-    if cuboids:
-        scene_model = Scene(cuboid=cuboids)
+    if not cuboids:
+        # Allocate a far-away sentinel OBB so collision_cache supports live update_world() calls.
+        cuboids.append(Cuboid(name="_evoab_sentinel", dims=[0.01, 0.01, 0.01], pose=[0.0, 0.0, -100.0, 1.0, 0.0, 0.0, 0.0]))
+    scene_model = Scene(cuboid=cuboids)
+    obb_cache = {"obb": max(int(config.max_world_cuboids), len(cuboids) + 4)}
 
     ik_cfg = InverseKinematicsCfg.create(
         robot=robot_dict,
         scene_model=scene_model,
+        collision_cache=obb_cache,
         self_collision_check=config.self_collision_check,
         device_cfg=device_cfg,
         num_seeds=config.num_ik_seeds,
@@ -238,6 +519,7 @@ def _build_curobo_arm_backend(side: str, arm_cfg: CuRoboArmConfig, config: CuRob
     mp_cfg = MotionPlannerCfg.create(
         robot=robot_dict,
         scene_model=scene_model,
+        collision_cache=obb_cache,
         self_collision_check=config.self_collision_check,
         device_cfg=device_cfg,
         num_ik_seeds=config.num_ik_seeds,
@@ -254,6 +536,16 @@ def _build_curobo_arm_backend(side: str, arm_cfg: CuRoboArmConfig, config: CuRob
 
     tool_frame = ik_solver.tool_frames[0]
     joint_names = list(ik_solver.joint_names)
+    lowers: list[float] | None = None
+    uppers: list[float] | None = None
+    kin_limits = getattr(getattr(ik_solver, "kinematics", None), "get_joint_limits", None)
+    if callable(kin_limits):
+        try:
+            jl = kin_limits()
+            lowers = jl.position[0].reshape(-1).detach().cpu().tolist()
+            uppers = jl.position[1].reshape(-1).detach().cpu().tolist()
+        except Exception:  # noqa: BLE001 - optional limit metadata for >2*pi wrap folding
+            lowers, uppers = None, None
 
     class _NativeCuRoboArmBackend:
         def _to_goal_tool_pose(self, target: Pose) -> Any:
@@ -264,6 +556,28 @@ def _build_curobo_arm_backend(side: str, arm_cfg: CuRoboArmConfig, config: CuRob
         def _to_joint_state(self, joints: list[float]) -> Any:
             q = torch.tensor([joints], device=device_cfg.device, dtype=device_cfg.dtype)
             return JointState.from_position(q, joint_names=joint_names)
+
+        def _extract_active_positions(self, js: Any) -> list[list[float]]:
+            js_names = list(getattr(js, "joint_names", None) or joint_names)
+            raw = js.position.reshape(-1, len(js_names))
+            if js_names != joint_names:
+                indices = [js_names.index(name) for name in joint_names]
+                raw = raw[:, indices]
+            return [[float(v) for v in row] for row in raw.detach().cpu().tolist()]
+
+        def update_world(self, obstacles: Sequence[CuboidObstacle]) -> None:
+            if obstacles:
+                new_cuboids = [
+                    Cuboid(name=str(item.name), dims=[float(v) for v in item.dims], pose=[float(v) for v in item.pose])
+                    for item in obstacles
+                ]
+            else:
+                new_cuboids = [
+                    Cuboid(name="_evoab_sentinel", dims=[0.01, 0.01, 0.01], pose=[0.0, 0.0, -100.0, 1.0, 0.0, 0.0, 0.0])
+                ]
+            updated_scene = Scene(cuboid=new_cuboids)
+            ik_solver.update_world(updated_scene)
+            motion_planner.update_world(updated_scene)
 
         def fk(self, joints: list[float]) -> Pose:
             state = ik_solver.compute_kinematics(self._to_joint_state(joints))
@@ -297,10 +611,11 @@ def _build_curobo_arm_backend(side: str, arm_cfg: CuRoboArmConfig, config: CuRob
                     position_error_m=pos_err,
                     rotation_error_rad=rot_err,
                 )
-            sol = result.js_solution.position.reshape(-1, len(joint_names))[0].detach().cpu().tolist()
+            sol = self._extract_active_positions(result.js_solution)[0]
+            folded = _fold_nearest_equivalent(sol, seed_joints, lowers, uppers)
             return ArmIKResult(
                 success=True,
-                joints=[float(v) for v in sol],
+                joints=folded,
                 position_error_m=pos_err,
                 rotation_error_rad=rot_err,
             )
@@ -315,46 +630,66 @@ def _build_curobo_arm_backend(side: str, arm_cfg: CuRoboArmConfig, config: CuRob
                 max_attempts=config.max_plan_attempts,
                 enable_graph_attempt=1,
             )
-            elapsed = time.monotonic() - t0
             ok = result is not None and result.success is not None and bool(result.success.any().item())
-            if not ok:
-                raw_status = str(getattr(result, "status", "planning_failed")) if result is not None else "planning_failed"
-                reason = _map_curobo_failure(raw_status)
-                if reason == "planning_failed":
-                    # Fall back to IK diagnostics to distinguish collision vs unreachable.
-                    ik_diag = self.solve_ik(start_joints, target)
-                    if not ik_diag.success and ik_diag.reason is not None:
-                        reason = ik_diag.reason
+            if ok:
+                plan = result.get_interpolated_plan()
+                positions = self._extract_active_positions(plan)
+                # Guard against unnecessary +2*pi wrap on wide-limit URDF joints by replanning in C-space to the folded IK target.
+                if positions and max(abs(b - a) for a, b in zip(start_joints, positions[-1])) > 4.8:
+                    folded_goal = _fold_nearest_equivalent(positions[-1], start_joints, lowers, uppers)
+                    if max(abs(b - a) for a, b in zip(start_joints, folded_goal)) < max(
+                        abs(b - a) for a, b in zip(start_joints, positions[-1])
+                    ) - 0.5:
+                        cspace_res = motion_planner.plan_cspace(
+                            self._to_joint_state(folded_goal),
+                            start_state,
+                            max_attempts=config.max_plan_attempts,
+                            enable_graph_attempt=1,
+                        )
+                        if cspace_res is not None and cspace_res.success is not None and bool(cspace_res.success.any().item()):
+                            positions = self._extract_active_positions(cspace_res.get_interpolated_plan())
+                elapsed = time.monotonic() - t0
+                dt = float(
+                    getattr(
+                        getattr(motion_planner, "trajopt_solver", None),
+                        "config",
+                        None,
+                    ).interpolation_dt
+                    if getattr(getattr(motion_planner, "trajopt_solver", None), "config", None) is not None
+                    and hasattr(motion_planner.trajopt_solver.config, "interpolation_dt")
+                    else config.interpolation_dt
+                )
                 return ArmPlanResult(
-                    success=False,
-                    reason=reason,
-                    message=f"cuRobo MotionPlanner failed for arm {side!r}: {raw_status}",
+                    success=True,
+                    trajectory=[[float(v) for v in row] for row in positions],
+                    dt_s=dt,
                     planning_time_s=elapsed,
                 )
-            plan = result.get_interpolated_plan()
-            positions = plan.position.reshape(-1, len(joint_names)).detach().cpu().tolist()
-            dt = float(
-                getattr(
-                    getattr(motion_planner, "trajopt_solver", None),
-                    "config",
-                    None,
-                ).interpolation_dt
-                if getattr(getattr(motion_planner, "trajopt_solver", None), "config", None) is not None
-                and hasattr(motion_planner.trajopt_solver.config, "interpolation_dt")
-                else config.interpolation_dt
-            )
+
+            elapsed = time.monotonic() - t0
+            raw_status = str(getattr(result, "status", "planning_failed")) if result is not None else "planning_failed"
+            reason = _map_curobo_failure(raw_status)
+            if reason == "planning_failed":
+                # Fall back to IK diagnostics to distinguish collision vs unreachable.
+                ik_diag = self.solve_ik(start_joints, target)
+                if not ik_diag.success and ik_diag.reason is not None:
+                    reason = ik_diag.reason
             return ArmPlanResult(
-                success=True,
-                trajectory=[[float(v) for v in row] for row in positions],
-                dt_s=dt,
+                success=False,
+                reason=reason,
+                message=f"cuRobo MotionPlanner failed for arm {side!r}: {raw_status}",
                 planning_time_s=elapsed,
             )
 
         def close(self) -> None:
-            for obj in (motion_planner, ik_solver):
-                destroy = getattr(obj, "destroy", None)
-                if callable(destroy):
-                    destroy()
+            try:
+                for obj in (motion_planner, ik_solver):
+                    destroy = getattr(obj, "destroy", None)
+                    if callable(destroy):
+                        destroy()
+            finally:
+                if temp_urdf is not None:
+                    temp_urdf.unlink(missing_ok=True)
 
     return _NativeCuRoboArmBackend()
 
@@ -411,8 +746,9 @@ class CuRoboMotionPlanner:
 
     Supports both Tier A (multi-seed GPU IK via ``solve_step`` /
     ``check_joint_pose_path``) and Tier B (whole-path collision-free trajectory
-    planning via ``plan_path``) without changing any agent tools or affecting
-    robots that do not enable a planner.
+    planning via ``plan_path``), including rigid ``tool_pose_offset`` tip frames
+    and live mobile/articulated ``base_pose`` + ``update_world`` updates,
+    without changing any agent tools or affecting robots that do not enable a planner.
     """
 
     def __init__(
@@ -427,25 +763,113 @@ class CuRoboMotionPlanner:
         self._backends: dict[str, ArmPlannerBackend] = {
             side: factory(side, arm_cfg, config) for side, arm_cfg in config.arms.items()
         }
+        self._tool_offsets: dict[str, Pose | None] = {
+            side: arm_cfg.tool_pose_offset for side, arm_cfg in config.arms.items()
+        }
+        self._tool_offsets_inv: dict[str, Pose | None] = {
+            side: (pose_inverse(arm_cfg.tool_pose_offset) if arm_cfg.tool_pose_offset is not None else None)
+            for side, arm_cfg in config.arms.items()
+        }
+        self._base_poses: dict[str, Pose | None] = {side: None for side in self.sides}
 
-    def fk(self, joints: dict[str, list[float]]) -> dict[str, Pose]:
+    def set_base_pose(self, base_pose: Pose | Mapping[str, Pose] | None) -> None:
+        """Update the control-frame pose of each arm's configured ``base_link``."""
+        if base_pose is None or isinstance(base_pose, Pose):
+            self._base_poses = {side: base_pose for side in self.sides}
+            return
+        if not set(base_pose) <= set(self.sides):
+            raise ValueError(f"Base pose keys {sorted(base_pose)} must be a subset of {self.sides}")
+        for side in self.sides:
+            self._base_poses[side] = base_pose.get(side)
+
+    def _arm_base_pose(self, side: str, override: Pose | Mapping[str, Pose] | None) -> Pose | None:
+        if override is None:
+            return self._base_poses[side]
+        if isinstance(override, Pose):
+            return override
+        return override.get(side, self._base_poses[side])
+
+    def _from_backend_pose(self, side: str, ee_pose_in_base: Pose, *, base_pose: Pose | None) -> Pose:
+        pose = ee_pose_in_base
+        offset = self._tool_offsets[side]
+        if offset is not None:
+            pose = pose_compose(pose, offset)
+        if base_pose is not None:
+            pose = pose_compose(base_pose, pose)
+        return pose
+
+    def _to_backend_target(self, side: str, target_in_control: Pose, *, base_pose: Pose | None) -> Pose:
+        pose = target_in_control
+        if base_pose is not None:
+            pose = pose_compose(pose_inverse(base_pose), pose)
+        inv_offset = self._tool_offsets_inv[side]
+        if inv_offset is not None:
+            pose = pose_compose(pose, inv_offset)
+        return pose
+
+    def update_world(
+        self,
+        cuboids: Sequence[CuboidObstacle],
+        *,
+        base_pose: Pose | Mapping[str, Pose] | None = None,
+    ) -> None:
+        """Update world obstacles (transformed into each arm's ``base_link`` frame if ``base_pose`` is active)."""
+        if base_pose is not None:
+            self.set_base_pose(base_pose)
+        for side, backend in self._backends.items():
+            updater = getattr(backend, "update_world", None)
+            if not callable(updater):
+                continue
+            arm_base = self._arm_base_pose(side, base_pose)
+            local_cuboids = (
+                [item.in_base_frame(arm_base) for item in cuboids]
+                if arm_base is not None
+                else list(cuboids)
+            )
+            updater(local_cuboids)
+
+    def fk(
+        self,
+        joints: dict[str, list[float]],
+        *,
+        base_pose: Pose | Mapping[str, Pose] | None = None,
+    ) -> dict[str, Pose]:
         if set(joints) != set(self.sides):
             raise ValueError(f"Expected joints for {self.sides}")
-        return {side: self._backends[side].fk(list(joints[side])) for side in self.sides}
+        return {
+            side: self._from_backend_pose(
+                side,
+                self._backends[side].fk(list(joints[side])),
+                base_pose=self._arm_base_pose(side, base_pose),
+            )
+            for side in self.sides
+        }
 
-    def solve_step(self, joints: dict[str, list[float]], targets: dict[str, Pose]) -> dict[str, list[float]]:
+    def solve_step(
+        self,
+        joints: dict[str, list[float]],
+        targets: dict[str, Pose],
+        *,
+        base_pose: Pose | Mapping[str, Pose] | None = None,
+    ) -> dict[str, list[float]]:
         if not set(targets) <= set(self.sides):
             raise ValueError(f"Target arms must be a subset of {self.sides}")
         solved: dict[str, list[float]] = {}
         for side, pose in targets.items():
-            result = self._backends[side].solve_ik(list(joints[side]), pose)
+            arm_base = self._arm_base_pose(side, base_pose)
+            backend_target = self._to_backend_target(side, pose, base_pose=arm_base)
+            result = self._backends[side].solve_ik(list(joints[side]), backend_target)
             if not result.success or result.joints is None:
                 raise ValueError(f"cuRobo IK failed for arm {side!r}: {result.reason or 'ik_no_solution'}")
             solved[side] = list(result.joints)
         return solved
 
     def check_joint_pose_path(
-        self, joints: dict[str, list[float]], waypoints: list[dict[str, Pose]],
+        self,
+        joints: dict[str, list[float]],
+        waypoints: list[dict[str, Pose]],
+        *,
+        base_pose: Pose | Mapping[str, Pose] | None = None,
     ) -> PosePathFailure | None:
         if set(joints) != set(self.sides):
             raise ValueError(f"Expected joints for {self.sides}")
@@ -454,7 +878,9 @@ class CuRoboMotionPlanner:
             if set(waypoint) != set(self.sides):
                 raise ValueError(f"Waypoint {index} must contain all configured arms {self.sides}")
             for side in self.sides:
-                result = self._backends[side].solve_ik(current[side], waypoint[side])
+                arm_base = self._arm_base_pose(side, base_pose)
+                backend_target = self._to_backend_target(side, waypoint[side], base_pose=arm_base)
+                result = self._backends[side].solve_ik(current[side], backend_target)
                 if not result.success or result.joints is None:
                     reason = result.reason or "ik_no_solution"
                     if reason not in {
@@ -481,6 +907,7 @@ class CuRoboMotionPlanner:
         *,
         held_joints: dict[str, list[float]] | None = None,
         max_joint_step_rad: float | None = None,
+        base_pose: Pose | Mapping[str, Pose] | None = None,
     ) -> PlannedPath | PlanningFailure:
         if not targets:
             raise ValueError("plan_path requires at least one moving arm target")
@@ -498,7 +925,9 @@ class CuRoboMotionPlanner:
 
         for side, pose in targets.items():
             start_q = list(current_joints[side])
-            result = self._backends[side].plan_single(start_q, pose)
+            arm_base = self._arm_base_pose(side, base_pose)
+            backend_target = self._to_backend_target(side, pose, base_pose=arm_base)
+            result = self._backends[side].plan_single(start_q, backend_target)
             if not result.success or not result.trajectory:
                 return PlanningFailure(
                     reason=result.reason or "planning_failed",

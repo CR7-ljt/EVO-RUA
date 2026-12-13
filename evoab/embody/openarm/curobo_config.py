@@ -9,7 +9,6 @@ exclusion pairs stay aligned across CPU capsule checks and GPU cuRobo planning.
 from __future__ import annotations
 
 import argparse
-import math
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,6 +20,7 @@ from evoab.embody.openarm.self_collision import (
     _NEIGHBOUR_ENVELOPE_EXCLUSIONS,
     _RIGHT_CAPSULES,
 )
+from evoab.embody.runtime import capsule_to_spheres
 
 Side = Literal["left", "right"]
 
@@ -37,31 +37,6 @@ def openarm_curobo_template_path(side: Side) -> Path:
     if side not in ("left", "right"):
         raise ValueError("OpenArm side must be 'left' or 'right'")
     return _CUROBO_DIR / f"openarm_{side}.yml"
-
-
-def capsule_to_spheres(
-    start: tuple[float, float, float],
-    end: tuple[float, float, float],
-    radius: float,
-    *,
-    max_spacing_ratio: float = 0.65,
-) -> list[dict[str, Any]]:
-    """Sample overlapping spheres along a capsule axis to match its swept envelope."""
-    if radius <= 0:
-        raise ValueError("Capsule radius must be positive")
-    if max_spacing_ratio <= 0:
-        raise ValueError("max_spacing_ratio must be positive")
-    length = math.dist(start, end)
-    if length <= 1e-6:
-        return [{"center": [round(v, 6) for v in start], "radius": round(radius, 6)}]
-    max_spacing = radius * max_spacing_ratio
-    count = max(2, math.ceil(length / max_spacing) + 1)
-    spheres: list[dict[str, Any]] = []
-    for index in range(count):
-        alpha = index / (count - 1)
-        center = [round(a + (b - a) * alpha, 6) for a, b in zip(start, end)]
-        spheres.append({"center": center, "radius": round(radius, 6)})
-    return spheres
 
 
 def openarm_collision_spheres(

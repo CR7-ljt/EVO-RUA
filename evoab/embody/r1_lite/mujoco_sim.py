@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import time
 import tomllib
 import xml.etree.ElementTree as ET
@@ -11,18 +12,52 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from evoab.envs.protocol.contracts import (
-    ActionCommand, ArmState, EnvironmentState, HoldTarget, JointCommand, Pose, PoseCommand,
-    PosePathCheckRequest, PosePathFailure, RequestRejected, StateMeasurement, StepReceipt,
-)
-from evoab.envs.protocol.contracts import ArmDescription, CameraDescription, EnvironmentDescription
-from evoab.envs.protocol.snapshots import CameraFrame, CapturedObservation
 from evoab.embody.r1_lite import MUJOCO
+from evoab.embody.r1_lite.curobo_config import build_r1_lite_stock_curobo_config
 from evoab.embody.r1_lite.interface import (
-    ARMS, CONTROL_PERIOD_S, MAX_STEP_M, MAX_STEP_RAD, RGB_CAMERAS, arm_joints, rejected_ik_step, robot_description,
-    same_pose, select_cameras, validate_path_start, validate_pose_commands, within_pose_step,
+    ARMS,
+    CONTROL_PERIOD_S,
+    MAX_STEP_M,
+    MAX_STEP_RAD,
+    RGB_CAMERAS,
+    arm_joints,
+    rejected_ik_step,
+    robot_description,
+    same_pose,
+    select_cameras,
+    validate_path_start,
+    validate_pose_commands,
+    within_pose_step,
 )
 from evoab.embody.r1_lite.kinematics import IKGuards, KinematicArm, KinematicsConfig, PosePathIK, load_stock_kinematics
+from evoab.embody.runtime import (
+    CuRoboConfig,
+    CuRoboMotionPlanner,
+    MotionPlanner,
+    PlanningFailure,
+    rejected_plan_path,
+)
+from evoab.envs.protocol.contracts import (
+    ActionCommand,
+    ArmCommand,
+    ArmDescription,
+    ArmState,
+    CameraDescription,
+    EnvironmentDescription,
+    EnvironmentState,
+    HoldTarget,
+    JointCommand,
+    JointTarget,
+    PathCommand,
+    Pose,
+    PoseCommand,
+    PosePathCheckRequest,
+    PosePathFailure,
+    RequestRejected,
+    StateMeasurement,
+    StepReceipt,
+)
+from evoab.envs.protocol.snapshots import CameraFrame, CapturedObservation
 from evoab.envs.simulation import serve_episode, server_parser, source_root
 
 GALAXEA_REVISION = "abe7f5161eeaa150e6eaffdf443af5df7f23f356"
@@ -147,8 +182,19 @@ class Arm:
 class R1Lite:
     tabletop = True
     image_size = (CAMERA_HEIGHT, CAMERA_WIDTH)
+    check_pose_path: Callable[[PosePathCheckRequest], PosePathFailure | None]
+    step_path: Callable[[PathCommand], StepReceipt]
 
-    def __init__(self, asset_dir: Path, episode_id: str, seed: int, max_steps: int, *, guards: IKGuards | None = None):
+    def __init__(
+        self,
+        asset_dir: Path,
+        episode_id: str,
+        seed: int,
+        max_steps: int,
+        *,
+        guards: IKGuards | None = None,
+        planner: MotionPlanner | None = None,
+    ):
         self.model = build_model(asset_dir, seed, tabletop=self.tabletop)
         self.model.vis.global_.offwidth = CAMERA_WIDTH
         self.model.vis.global_.offheight = CAMERA_HEIGHT
@@ -157,6 +203,7 @@ class R1Lite:
         mujoco.mj_kinematics(self.model, self.data)
         chains = {side: arm.chain_at_reference(self.model, self.data) for side, arm in self.arms.items()}
         self.ik = PosePathIK(self.model.qpos0, chains, guards)
+        self.planner = planner
         self.episode_id = episode_id
         self.seed = seed
         self.max_steps = max_steps
@@ -165,12 +212,21 @@ class R1Lite:
         self.ended = False
         self.outcome: dict | None = None
         self.renderer: mujoco.Renderer | None = None
+        self._image_callback: Callable[[EnvironmentState], None] | None = None
         if self.tabletop:
             for side, arm in self.arms.items():
                 self.data.qpos[arm.qpos] = self.data.ctrl[arm.drives] = HOME[side]
                 self.data.qpos[arm.finger_qpos] = self.data.ctrl[arm.finger_drives] = FINGER_TRAVEL
         mujoco.mj_forward(self.model, self.data)
         self.description = self.describe(max_steps)
+        if self.planner is not None:
+            if not self.description.metadata.get("read_only"):
+                self.step_path = self._step_path
+            if callable(getattr(self.planner, "check_joint_pose_path", None)):
+                self.check_pose_path = self._check_pose_path_planner
+
+    def set_image_recording_callback(self, callback: Callable[[EnvironmentState], None] | None) -> None:
+        self._image_callback = callback
 
     def describe(self, max_steps):
         description = robot_description(
@@ -178,6 +234,8 @@ class R1Lite:
             max_step_m=MAX_STEP_M, max_step_rad=MAX_STEP_RAD, physical_hardware=False, cameras=RGB_CAMERAS,
         )
         description.metadata.update(robot=MUJOCO.robot, backend=MUJOCO.backend, observation_source="mujoco")
+        if self.planner is not None:
+            description.metadata["motion_execution"] = "wholepath"
         return description
 
     def episode_identity(self):
@@ -202,8 +260,31 @@ class R1Lite:
         state = self.read_state()
         return StateMeasurement(state=state, measured_at=time.time())
 
+    def _check_pose_path_planner(self, request: PosePathCheckRequest) -> PosePathFailure | None:
+        measured = self.read_state()
+        validate_path_start(request.start.state, measured)
+        joints = {side: arm.joints for side, arm in measured.arms.items()}
+        checker = getattr(self.planner, "check_joint_pose_path", None)
+        assert callable(checker)
+        return checker(joints, request.waypoints)
+
     def validate_commands(self, commands: list[ActionCommand], mode: str) -> None:
         validate_pose_commands(commands, mode)
+
+    def _advance_control_step(self, *, record_sample: bool = False) -> EnvironmentState:
+        for _ in range(SUBSTEPS):
+            for arm in self.arms.values():
+                self.data.qfrc_applied[arm.dofs] = self.data.qfrc_bias[arm.dofs]
+            mujoco.mj_step(self.model, self.data)
+        mujoco.mj_forward(self.model, self.data)
+        self.steps += 1
+        if self.tabletop:
+            self.stack_steps = self.stack_steps + 1 if self._is_stack() else 0
+        self.ended = self.steps >= self.max_steps
+        state = self.read_state()
+        if record_sample and self._image_callback is not None:
+            self._image_callback(state)
+        return state
 
     def step_pose(self, command: PoseCommand) -> StepReceipt:
         if self.ended:
@@ -230,17 +311,144 @@ class R1Lite:
             arm = self.arms[side]
             self.data.ctrl[arm.drives] = joints
             self.data.ctrl[arm.finger_drives] = opening * FINGER_TRAVEL
-        for _ in range(SUBSTEPS):
-            for arm in self.arms.values():
-                self.data.qfrc_applied[arm.dofs] = self.data.qfrc_bias[arm.dofs]
-            mujoco.mj_step(self.model, self.data)
-        mujoco.mj_forward(self.model, self.data)
-        self.steps += 1
-        self.stack_steps = self.stack_steps + 1 if self._is_stack() else 0
-        self.ended = self.steps >= self.max_steps
-        return StepReceipt(accepted=True, state=self.read_state(), diagnostics={"executed_steps": 1})
+        state_after = self._advance_control_step()
+        return StepReceipt(accepted=True, state=state_after, diagnostics={"executed_steps": 1})
 
     step_pose_with_hold = step_pose
+
+    def _step_path(self, command: PathCommand) -> StepReceipt:
+        if self.ended:
+            raise RequestRejected("Episode has ended")
+        if self.planner is None:
+            raise RequestRejected("Whole-path planning is not enabled on this R1 Lite episode")
+        if set(command.arms) != set(ARMS):
+            raise RequestRejected("Supply one target or joint hold for both left and right arms")
+        state = self.read_state()
+        current_joints = {side: list(state.arms[side].joints) for side in ARMS}
+        moving_targets: dict[str, ArmCommand] = {}
+        held_targets: dict[str, JointTarget] = {}
+        held_poses: dict[str, dict] = {}
+        grippers: dict[str, float] = {}
+
+        for side, target in command.arms.items():
+            arm = self.arms[side]
+            if isinstance(target, JointTarget):
+                q = np.asarray(target.joints, dtype=float)
+                if q.shape != (6,) or np.any(q < arm.limits[:, 0] - 1e-4) or np.any(q > arm.limits[:, 1] + 1e-4):
+                    return rejected_ik_step(
+                        PosePathFailure(arm=side, waypoint_index=0, reason="joint_limits"),
+                        state,
+                    )
+                held_targets[side] = target
+                held_poses[side] = state.arms[side].control_pose.model_dump(mode="json")
+            else:
+                moving_targets[side] = target
+            grippers[side] = float(target.gripper)
+
+        tol = float(self.description.metadata.get("normalized_opening_tolerance", 0.05))
+        if not moving_targets:
+            budget = max(1, round((command.min_duration_s or CONTROL_PERIOD_S) / CONTROL_PERIOD_S))
+            changing = {
+                side for side in ARMS
+                if abs(grippers[side] - state.arms[side].gripper_command) > 1e-6
+                or abs(grippers[side] - state.arms[side].gripper) > tol
+            }
+            for side in ARMS:
+                arm = self.arms[side]
+                self.data.ctrl[arm.drives] = held_targets[side].joints
+                self.data.ctrl[arm.finger_drives] = grippers[side] * FINGER_TRAVEL
+            history: dict[str, list[float]] = {side: [state.arms[side].gripper] for side in changing}
+            opening_statuses: dict[str, str] = {}
+            steps_run = 0
+            latest = state
+            for _ in range(budget):
+                if self.ended:
+                    break
+                latest = self._advance_control_step(record_sample=True)
+                steps_run += 1
+                if not changing:
+                    continue
+                all_done = True
+                for side in changing:
+                    val = latest.arms[side].gripper
+                    history[side].append(val)
+                    if abs(val - grippers[side]) <= tol:
+                        opening_statuses[side] = "reached"
+                        continue
+                    hist = history[side]
+                    if len(hist) >= 5 and max(hist[-4:]) - min(hist[-4:]) <= 0.002:
+                        opening_statuses[side] = "stalled"
+                        continue
+                    all_done = False
+                if all_done:
+                    break
+            diagnostics: dict[str, object] = {
+                "executed_steps": steps_run,
+                "held_poses_at_dispatch": held_poses,
+            }
+            if opening_statuses:
+                diagnostics["opening_statuses"] = opening_statuses
+            return StepReceipt(accepted=True, state=latest, diagnostics=diagnostics, stop_confirmed=True)
+
+        plan = self.planner.plan_path(
+            current_joints,
+            {side: target.pose for side, target in moving_targets.items()},
+            held_joints={side: list(target.joints) for side, target in held_targets.items()},
+            max_joint_step_rad=MAX_STEP_RAD,
+        )
+        if isinstance(plan, PlanningFailure):
+            return rejected_plan_path(plan, state)
+        for index, wp in enumerate(plan.waypoints):
+            for side in ARMS:
+                q = np.asarray(wp[side], dtype=float)
+                arm = self.arms[side]
+                if q.shape != (6,) or np.any(q < arm.limits[:, 0] - 1e-3) or np.any(q > arm.limits[:, 1] + 1e-3):
+                    return rejected_ik_step(
+                        PosePathFailure(arm=side, waypoint_index=index, reason="joint_limits"),
+                        state,
+                    )
+
+        prior_grippers = {side: state.arms[side].gripper_command for side in ARMS}
+        steps_run = 0
+        latest = state
+        for wp in plan.waypoints:
+            if self.ended:
+                break
+            for side in ARMS:
+                arm = self.arms[side]
+                self.data.ctrl[arm.drives] = np.clip(wp[side], arm.limits[:, 0], arm.limits[:, 1])
+                self.data.ctrl[arm.finger_drives] = prior_grippers[side] * FINGER_TRAVEL
+            latest = self._advance_control_step(record_sample=True)
+            steps_run += 1
+
+        # Allow up to 3 PD settle steps at the terminal waypoint before actuating grippers.
+        for _ in range(3):
+            if self.ended:
+                break
+            if all(
+                within_pose_step(latest.arms[side].control_pose, target.pose, 0.003, 0.03)
+                for side, target in moving_targets.items()
+            ):
+                break
+            latest = self._advance_control_step(record_sample=True)
+            steps_run += 1
+
+        if not self.ended and any(abs(grippers[side] - prior_grippers[side]) > 1e-6 for side in ARMS):
+            for side in ARMS:
+                self.data.ctrl[self.arms[side].finger_drives] = grippers[side] * FINGER_TRAVEL
+            latest = self._advance_control_step(record_sample=True)
+            steps_run += 1
+
+        return StepReceipt(
+            accepted=True,
+            state=latest,
+            diagnostics={
+                "executed_steps": steps_run,
+                "held_poses_at_dispatch": held_poses,
+                "planner": dict(plan.diagnostics),
+            },
+            stop_confirmed=True,
+        )
 
     def step_joints(self, command: JointCommand) -> StepReceipt:
         raise RequestRejected("Joint targets are unavailable in SDK pose control mode")
@@ -295,19 +503,33 @@ class R1Lite:
         if self.renderer is not None:
             self.renderer.close()
             self.renderer = None
+        close_planner = getattr(self.planner, "close", None)
+        if callable(close_planner):
+            close_planner()
 
 
 class R1LiteWithPoseCheck(R1Lite):
     """Expose the read-only kinematic and capsule path check."""
 
-    def __init__(self, asset_dir: Path, episode_id: str, seed: int, max_steps: int, *, guards: IKGuards | None = None):
-        super().__init__(asset_dir, episode_id, seed, max_steps, guards=guards)
+    def __init__(
+        self,
+        asset_dir: Path,
+        episode_id: str,
+        seed: int,
+        max_steps: int,
+        *,
+        guards: IKGuards | None = None,
+        planner: MotionPlanner | None = None,
+    ):
+        super().__init__(asset_dir, episode_id, seed, max_steps, guards=guards, planner=planner)
         self.preflight = load_stock_kinematics(
             asset_dir / "robot.urdf", guards=guards,
             grasp_offset_x=TABLETOP_GRASP_OFFSET_X if self.tabletop else KINEMATICS_GRASP_OFFSET_X,
         )
 
     def check_pose_path(self, request: PosePathCheckRequest) -> PosePathFailure | None:
+        if self.planner is not None and callable(getattr(self.planner, "check_joint_pose_path", None)):
+            return self._check_pose_path_planner(request)
         measured = self.read_state()
         validate_path_start(request.start.state, measured)
         joints = {side: arm.joints for side, arm in measured.arms.items()}
@@ -350,7 +572,9 @@ def main():
     parser = server_parser(__doc__, 18790)
     parser.add_argument("--max-steps", type=int, default=1200)
     parser.add_argument("--pose-path-ik", action="store_true", help="Enable the same read-only path IK check as hardware with configured kinematics")
-    parser.add_argument("--hardware-config", type=Path, help="Use the IK guards from the hardware TOML's [kinematics] section")
+    parser.add_argument("--hardware-config", type=Path, help="Use the IK guards (or [planner]) from the hardware TOML")
+    parser.add_argument("--curobo", action="store_true", help="Enable GPU cuRobo 2.0 multi-seed IK and collision-free wholepath planning")
+    parser.add_argument("--curobo-device", default="cuda:0", help="CUDA device for cuRobo planning (default: cuda:0)")
     args = parser.parse_args()
     if args.task not in {TASK, KINEMATICS_TASK} or args.seed < 0 or args.max_steps < 1 or args.depth:
         parser.error(f"Use task {TASK} or {KINEMATICS_TASK}, a nonnegative seed, a positive step limit and RGB observations")
@@ -361,14 +585,31 @@ def main():
     if args.task == KINEMATICS_TASK:
         backend, capabilities = KinematicsEpisode, ("published_observations",)
     guards = IKGuards()
+    planner_cfg: CuRoboConfig | None = None
     if args.hardware_config is not None:
         with args.hardware_config.open("rb") as file:
             config = tomllib.load(file)
-        if "kinematics" not in config:
-            parser.error("--hardware-config must contain a [kinematics] section")
-        guards = KinematicsConfig.model_validate(config["kinematics"]).guards
-    serve_episode(lambda: backend(assets, args.run_id, args.seed, args.max_steps, guards=guards), args, MUJOCO.integration,
-                  capabilities=capabilities)
+        if "kinematics" not in config and "planner" not in config:
+            parser.error("--hardware-config must contain a [kinematics] or [planner] section")
+        if "kinematics" in config:
+            guards = KinematicsConfig.model_validate(config["kinematics"]).guards
+        if "planner" in config:
+            planner_cfg = CuRoboConfig.model_validate(config["planner"]).resolve_paths(args.hardware_config.parent)
+    if args.curobo and planner_cfg is None:
+        is_tabletop = args.task != KINEMATICS_TASK
+        planner_cfg = build_r1_lite_stock_curobo_config(
+            assets / "robot.urdf",
+            tabletop=is_tabletop,
+            table_height_z=TABLE_HEIGHT,
+            grasp_offset_x=TABLETOP_GRASP_OFFSET_X if is_tabletop else KINEMATICS_GRASP_OFFSET_X,
+            device=args.curobo_device,
+        )
+
+    def _factory():
+        planner = CuRoboMotionPlanner(planner_cfg) if planner_cfg is not None else None
+        return backend(assets, args.run_id, args.seed, args.max_steps, guards=guards, planner=planner)
+
+    serve_episode(_factory, args, MUJOCO.integration, capabilities=capabilities)
 
 
 if __name__ == "__main__":
