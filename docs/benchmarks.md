@@ -227,3 +227,37 @@ host directories mounted at the same paths; `gpu = true` requests the GPU.
 evoab images pull NAME
 evoab run --benchmark NAME --task TASK …
 ```
+
+## RoboDojo training
+
+Prepare local policy training inputs on the host that provides the RoboDojo
+simulation runtime using
+[EnvironmentSettingCode](agent_skills/environment-setting-code/SKILL.md).
+
+The `training.adapter` field in `taskname_subname_RLSetting.json` refers to a
+trusted Python file (`taskname_subname_adapter.py`) relative to the setting
+JSON directory. Its `make_environment(setting)` factory creates one isolated
+RoboDojo simulator instance and returns a training binding implementing:
+
+- `observation_space`: `float32` `Box` using anchor-relative, non-privileged
+  state `[ee_pos - anchor_pos, ee_rpy, gripper_opening, joint_pos]`, where
+  `anchor_pos` is the target object's 3D position (with small localization
+  jitter during training so policies match online `locate` inputs). The
+  trainer appends `stage_one_hot`.
+- `action_space`: 7D `float32` `Box` representing single-arm relative EEF
+  delta plus gripper target `[dx, dy, dz, droll, dpitch, dyaw,
+  gripper_target]`, mapped through the underlying IK/cuRobo controller to
+  match EvoAB's `PoseCommand` contract.
+- `max_episode_steps`: positive integer step budget per rollout.
+- `restore(scene, sample, snapshot, seed)`: applies the scene layout and
+  lightweight JSON/NPZ state snapshot (rigid-body 7D world poses, arm joints,
+  gripper targets, and grasp-settle steps for mid-grasp boundaries), verifies
+  the restored robot and object state, and returns the measured observation
+  and confirmed start handle. Keep restoration generic across tasks without
+  dynamic-scene-specific velocity or phase replay scripts.
+- `signals(stage)`: evaluates the stage's relative `entry`, `success`, and
+  `failure` predicates and optional dense geometric reward (`None` selects the
+  default `+1 / -1 / 0` sparse reward).
+- `step(action)`: executes one low-level control step and returns
+  `(observation, terminated, truncated)`.
+- `close()`: releases simulator resources.

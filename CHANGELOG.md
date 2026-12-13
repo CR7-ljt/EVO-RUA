@@ -15,10 +15,16 @@
     and `goal_description` (qualitative relative geometry/grasp/contact
     wording without hardcoded numbers), and add `action_primitive` and
     quantitative `evidence` fields for downstream prioritization.
-  - Update `docs/agent_skills/environment-setting-code/SKILL.md` to restrict
-    explicit numeric thresholds to stage acceptance and failure checks
-    expressed relative to the target object, gripper, or support surface rather
-    than single-trajectory absolute values.
+  - Update `docs/agent_skills/environment-setting-code/SKILL.md`, its
+    `RLSetting` template, and `docs/benchmarks.md` (`## RoboDojo training`) to
+    align Step 2 with the structured Step 1 handoff (`entry_state`,
+    `done_state`, `goal_description`, `action_primitive`, official `objects`,
+    `start_step`/`end_step`), restrict explicit numeric thresholds to relative
+    stage acceptance/failure checks, add the `taskname_subname_adapter.py`
+    contract (anchor-relative observations, 7D relative EEF delta + gripper
+    actions, lightweight JSON/NPZ state snapshots without dynamic-scene
+    special-casing), and define the two-pass (`draft` smoke → full `>= 20 × 50`
+    `ready`) sampling workflow.
 
 - Extend cuRobo 2.0 multi-seed IK and `wholepath` collision-free trajectory
   planning to **Galaxea R1 Lite** (`evoab/embody/r1_lite/`) and **Zerith H1
