@@ -1,0 +1,123 @@
+# Generated from evoab/embody/zerith_h1/model.py collision proxy geometry
+# (PhyAgentOS/adapter-robot-zerith-h1-pro @ caa04ebd32a4cfb8460a1426bf34d6ce08e8a78a).
+# Arms plan in body_yaw_link coordinates with fingertip grasp offset (+0.181 m X).
+robot_cfg:
+  kinematics:
+    format_version: 2.0
+    urdf_path: Zerith_H1_PRO.urdf
+    base_link: body_yaw_link
+    tool_frames: [left_wrist_pitch_link]
+    collision_link_names: [body_yaw_link, left_shoulder_roll_link, left_shoulder_yaw_link,
+      left_elbow_link, left_wrist_roll_link, left_wrist_pitch_link]
+    collision_spheres:
+      body_yaw_link:
+      - center: [0.0, -0.02, 0.05]
+        radius: 0.085
+      - center: [0.0, -0.02, 0.108]
+        radius: 0.085
+      - center: [0.0, -0.02, 0.166]
+        radius: 0.085
+      - center: [0.0, 0.02, 0.05]
+        radius: 0.085
+      - center: [0.0, 0.02, 0.108]
+        radius: 0.085
+      - center: [0.0, 0.02, 0.166]
+        radius: 0.085
+      - center: [0.0, 0.0, 0.3891]
+        radius: 0.088
+      left_shoulder_roll_link:
+      - center: [0.0, 0.0, -0.02]
+        radius: 0.043
+      - center: [0.0, 0.0, -0.043333]
+        radius: 0.043
+      - center: [0.0, 0.0, -0.066667]
+        radius: 0.043
+      - center: [0.0, 0.0, -0.09]
+        radius: 0.043
+      left_shoulder_yaw_link:
+      - center: [0.0, 0.0, 0.0]
+        radius: 0.04
+      - center: [0.005714, 0.0, -0.022857]
+        radius: 0.04
+      - center: [0.011429, 0.0, -0.045714]
+        radius: 0.04
+      - center: [0.017143, 0.0, -0.068571]
+        radius: 0.04
+      - center: [0.022857, 0.0, -0.091429]
+        radius: 0.04
+      - center: [0.028571, 0.0, -0.114286]
+        radius: 0.04
+      - center: [0.034286, 0.0, -0.137143]
+        radius: 0.04
+      - center: [0.04, 0.0, -0.16]
+        radius: 0.04
+      left_elbow_link:
+      - center: [0.005, 0.0, 0.0]
+        radius: 0.035
+      - center: [0.01975, 0.0, -0.009]
+        radius: 0.035
+      - center: [0.0345, 0.0, -0.018]
+        radius: 0.035
+      - center: [0.04925, 0.0, -0.027]
+        radius: 0.035
+      - center: [0.064, 0.0, -0.036]
+        radius: 0.035
+      left_wrist_roll_link:
+      - center: [0.018, 0.0, 0.0]
+        radius: 0.035
+      - center: [0.0405, 0.0, 0.0]
+        radius: 0.035
+      - center: [0.063, 0.0, 0.0]
+        radius: 0.035
+      - center: [0.0855, 0.0, 0.0]
+        radius: 0.035
+      - center: [0.108, 0.0, 0.0]
+        radius: 0.035
+      - center: [0.1305, 0.0, 0.0]
+        radius: 0.035
+      - center: [0.153, 0.0, 0.0]
+        radius: 0.035
+      left_wrist_pitch_link:
+      - center: [0.047, -0.033, 0.012]
+        radius: 0.03
+      - center: [0.047, -0.011, 0.012]
+        radius: 0.03
+      - center: [0.047, 0.011, 0.012]
+        radius: 0.03
+      - center: [0.047, 0.033, 0.012]
+        radius: 0.03
+      - center: [0.067, -0.033, 0.012]
+        radius: 0.03
+      - center: [0.067, -0.011, 0.012]
+        radius: 0.03
+      - center: [0.067, 0.011, 0.012]
+        radius: 0.03
+      - center: [0.067, 0.033, 0.012]
+        radius: 0.03
+      - center: [0.087, -0.033, 0.012]
+        radius: 0.03
+      - center: [0.087, -0.011, 0.012]
+        radius: 0.03
+      - center: [0.087, 0.011, 0.012]
+        radius: 0.03
+      - center: [0.087, 0.033, 0.012]
+        radius: 0.03
+    collision_sphere_buffer: 0.0
+    self_collision_buffer: {body_yaw_link: 0.0, left_shoulder_roll_link: 0.0, left_shoulder_yaw_link: 0.0,
+      left_elbow_link: 0.0, left_wrist_roll_link: 0.0, left_wrist_pitch_link: 0.0}
+    self_collision_ignore:
+      body_yaw_link: [left_shoulder_roll_link]
+      left_shoulder_roll_link: [body_yaw_link, left_elbow_link, left_shoulder_yaw_link]
+      left_shoulder_yaw_link: [left_elbow_link, left_shoulder_roll_link, left_wrist_roll_link]
+      left_elbow_link: [left_shoulder_roll_link, left_shoulder_yaw_link, left_wrist_roll_link]
+      left_wrist_roll_link: [left_elbow_link, left_shoulder_yaw_link, left_wrist_pitch_link]
+      left_wrist_pitch_link: [left_wrist_roll_link]
+    cspace:
+      joint_names: [left_shoulder_pitch_joint, left_shoulder_roll_joint, left_shoulder_yaw_joint,
+        left_elbow_joint, left_wrist_roll_joint, left_wrist_yaw_joint, left_wrist_pitch_joint]
+      default_joint_position: [-0.35, 0.18, 0.0, -0.6, 0.0, 0.0, 0.95]
+      cspace_distance_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      null_space_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      max_acceleration: 4.0
+      max_jerk: 40.0
+  load_dynamics: false

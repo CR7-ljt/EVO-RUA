@@ -736,6 +736,320 @@ pose = [0.0, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0]
             CuRoboMotionPlanner(cfg)
         self.assertIn("cuRobo", str(ctx.exception))
 
+    def test_r1_lite_curobo_templates_and_hardware_wholepath_over_http_v4(self):
+        import yaml
+
+        from evoab.embody.r1_lite.adapter import R1LiteHardware
+        from evoab.embody.r1_lite.adapter import load_hardware_config as load_r1_config
+        from evoab.embody.r1_lite.curobo_config import (
+            build_r1_lite_curobo_robot_cfg,
+            build_r1_lite_stock_curobo_config,
+            export_r1_lite_curobo_templates,
+            r1_lite_curobo_template_path,
+        )
+
+        for side in ("left", "right"):
+            template_path = r1_lite_curobo_template_path(side)
+            self.assertTrue(template_path.is_file(), f"Missing R1 Lite template {template_path}")
+            loaded = yaml.safe_load(template_path.read_text(encoding="utf-8"))
+            generated = build_r1_lite_curobo_robot_cfg(side)
+            self.assertEqual(loaded, generated)
+            kin = loaded["robot_cfg"]["kinematics"]
+            self.assertEqual(kin["base_link"], "base_link")
+            self.assertEqual(kin["tool_frames"], [f"{side}_gripper_link"])
+            self.assertEqual(len(kin["cspace"]["joint_names"]), 6)
+            self.assertEqual(len(kin["collision_link_names"]), 8)
+            self.assertEqual(kin["lock_joints"], {"torso_joint1": 0.0, "torso_joint2": 0.0, "torso_joint3": 0.0})
+            self.assertIn(f"{side}_arm_link6", kin["self_collision_ignore"][f"{side}_arm_link4"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            written = export_r1_lite_curobo_templates(root / "out", urdf_path="custom/r1.urdf")
+            self.assertEqual(set(written), {"left", "right"})
+            stock_cfg = build_r1_lite_stock_curobo_config(root / "robot.urdf", grasp_offset_x=0.056)
+            self.assertEqual(len(stock_cfg.cuboids), 1)
+            assert stock_cfg.arms["left"].tool_pose_offset is not None
+            self.assertAlmostEqual(stock_cfg.arms["left"].tool_pose_offset.position[0], 0.056)
+
+            toml_path = root / "r1_lite_curobo.toml"
+            toml_path.write_text(
+                """
+sdk_version = "2026.1"
+frame_id = "base_link"
+motion_execution = "wholepath"
+path_waypoint_period_s = 0.02
+
+[planner]
+device = "cuda:0"
+table_height_z = 0.79
+
+[planner.arms.left]
+robot_config_path = "curobo/r1_lite_left.yml"
+urdf_path = "urdf/r1_lite.urdf"
+
+[planner.arms.right]
+robot_config_path = "curobo/r1_lite_right.yml"
+""".strip(),
+                encoding="utf-8",
+            )
+            r1_cfg = load_r1_config(toml_path)
+            self.assertEqual(r1_cfg.motion_execution, "wholepath")
+            assert r1_cfg.planner is not None
+            self.assertEqual(r1_cfg.planner.arms["left"].urdf_path, (root / "urdf/r1_lite.urdf").resolve())
+
+            planner = CuRoboMotionPlanner(
+                r1_cfg.planner,
+                backend_factory=lambda side, _a, _c: _MockCuRoboArmBackend(
+                    side, obstacle_x_min=0.75, coarse_steps=3, dt_s=0.02,
+                ),
+            )
+
+            class _MockR1SdkTransport:
+                def __init__(self, kin_planner: CuRoboMotionPlanner) -> None:
+                    self.kin = kin_planner
+                    self.joints = {"left": [0.0] * 6, "right": [0.0] * 6}
+                    self.poses = self.kin.fk(self.joints)
+                    self.gripper_mm = {"left": 100.0, "right": 100.0}
+                    self.step_paths: list[list[dict]] = []
+                    self.closed = False
+
+                def _snapshot(self) -> dict:
+                    return {
+                        "captured_at": time.time(),
+                        "arms": {
+                            side: {
+                                "pose": self.poses[side].model_dump(mode="json"),
+                                "frame_id": "base_link",
+                                "joints": list(self.joints[side]),
+                                "gripper_mm": self.gripper_mm[side],
+                            }
+                            for side in ("left", "right")
+                        },
+                        "images": {},
+                    }
+
+                def request(self, operation: str, **payload) -> dict:
+                    if operation == "read":
+                        return self._snapshot()
+                    if operation == "read_cameras":
+                        return {"captured_at": time.time(), "images": {}}
+                    if operation == "step_path":
+                        waypoints = payload["waypoints"]
+                        self.step_paths.append(waypoints)
+                        last_targets = waypoints[-1]["targets"]
+                        for side, item in last_targets.items():
+                            p = Pose.model_validate(item["pose"])
+                            self.poses[side] = p
+                            self.joints[side][0] = p.position[0] - 0.3
+                            self.joints[side][1] = p.position[1] - (0.2 if side == "left" else -0.2)
+                            self.joints[side][2] = p.position[2] - 0.4
+                            if item["send_gripper"]:
+                                self.gripper_mm[side] = 100.0 * float(item["gripper"])
+                        return self._snapshot()
+                    raise AssertionError(f"Unexpected operation {operation}")
+
+                def close(self) -> None:
+                    self.closed = True
+
+            transport = _MockR1SdkTransport(planner)
+            cam_transport = _MockR1SdkTransport(planner)
+            # Omit cameras in test config so HTTP observation checks run without JPEG fixtures.
+            adapter = R1LiteHardware(
+                transport,
+                r1_cfg,
+                episode_id="ep_r1_wp",
+                task="r1_wholepath",
+                instruction="Move R1 Lite arm with cuRobo wholepath.",
+                camera_transport=cam_transport,
+                allow_motion=True,
+                planner=planner,
+            )
+            adapter.description.cameras.clear()
+            url, stop_http = _start_http_service(adapter, root / "service_artifacts")
+            try:
+                client = EnvironmentClient(url)
+                connected = client.connect()
+                episode = Episode(client, connected, root / "run", artifacts=ArtifactStore(root / "artifacts"))
+                tools = GripperTools(episode)
+
+                feas = tools.check_move_feasibility(
+                    targets=[{"arm": "left", "pose": [0.48, 0.20, 0.40, 0.0, 0.0, 0.0]}],
+                )
+                self.assertTrue(feas.extra["kinematically_feasible"], feas.to_dict())
+
+                move_out = tools.move(
+                    targets=[{"arm": "left", "pose": [0.48, 0.20, 0.40, 0.0, 0.0, 0.0]}],
+                    max_steps=30,
+                )
+                self.assertTrue(move_out.success, move_out.to_dict())
+                self.assertEqual(move_out.extra["feedback"]["execution"], "wholepath")
+                self.assertTrue(move_out.extra["feedback"]["pose_reached"])
+                self.assertGreaterEqual(len(transport.step_paths[-1]), 3)
+                # Every intermediate pose-native waypoint must carry a resolved Cartesian pose.
+                for wp in transport.step_paths[-1]:
+                    self.assertIn("pose", wp["targets"]["left"])
+                    self.assertIn("pose", wp["targets"]["right"])
+
+                grip_out = tools.set_gripper(targets=[{"arm": "left", "gripper": "close"}])
+                self.assertTrue(grip_out.success, grip_out.to_dict())
+                self.assertEqual(grip_out.extra["feedback"]["execution"], "wholepath_joint_hold")
+                self.assertAlmostEqual(episode.state.arms["left"].gripper, 0.0, places=3)
+
+                paths_before = len(transport.step_paths)
+                version_before = episode.state.state_version
+                blocked = tools.move(
+                    targets=[{"arm": "left", "pose": [0.80, 0.20, 0.40, 0.0, 0.0, 0.0]}],
+                )
+                self.assertTrue(blocked.extra["feedback"]["no_execution"])
+                self.assertEqual(len(transport.step_paths), paths_before)
+                self.assertEqual(episode.state.state_version, version_before)
+            finally:
+                stop_http()
+
+    def test_zerith_h1_curobo_templates_and_mobile_base_offset_planning(self):
+        import os
+        import yaml
+
+        from evoab.embody.zerith_h1.curobo_config import (
+            build_zerith_h1_curobo_config,
+            build_zerith_h1_curobo_robot_cfg,
+            export_zerith_h1_curobo_templates,
+            zerith_h1_curobo_template_path,
+        )
+
+        for side in ("left", "right"):
+            template_path = zerith_h1_curobo_template_path(side)
+            self.assertTrue(template_path.is_file(), f"Missing Zerith H1 template {template_path}")
+            loaded = yaml.safe_load(template_path.read_text(encoding="utf-8"))
+            generated = build_zerith_h1_curobo_robot_cfg(side)
+            self.assertEqual(loaded, generated)
+            kin = loaded["robot_cfg"]["kinematics"]
+            self.assertEqual(kin["base_link"], "body_yaw_link")
+            self.assertEqual(kin["tool_frames"], [f"{side}_wrist_pitch_link"])
+            self.assertEqual(len(kin["cspace"]["joint_names"]), 7)
+            self.assertIn("body_yaw_link", kin["collision_link_names"])
+            self.assertIn(f"{side}_wrist_pitch_link", kin["collision_link_names"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            written = export_zerith_h1_curobo_templates(root / "out", urdf_path="custom/h1.urdf")
+            self.assertEqual(set(written), {"left", "right"})
+            cfg = build_zerith_h1_curobo_config(root / "Zerith_H1_PRO.urdf")
+
+            seen_worlds: dict[str, list[CuboidObstacle]] = {}
+
+            class _OffsetAwareMockBackend(_MockCuRoboArmBackend):
+                def update_world(self, obstacles):
+                    seen_worlds[self.side] = list(obstacles)
+
+            planner = CuRoboMotionPlanner(
+                cfg,
+                backend_factory=lambda side, _a, _c: _OffsetAwareMockBackend(side, coarse_steps=2),
+            )
+            # 90 deg yaw rotation of body_yaw_link at (1.0, 2.0, 0.8): w=cos(pi/4), z=sin(pi/4).
+            half_s2 = math.sqrt(0.5)
+            body_yaw = Pose(position=(1.0, 2.0, 0.8), quaternion=(half_s2, 0.0, 0.0, half_s2))
+            planner.update_world(
+                [CuboidObstacle(name="table", dims=(0.4, 0.96, 0.05), pose=(1.0, 3.0, 0.8, 1.0, 0.0, 0.0, 0.0))],
+                base_pose=body_yaw,
+            )
+            # World point (1.0, 3.0, 0.8) lies at +1.0 m along local +X of a +90-deg yawed base at (1.0, 2.0, 0.8).
+            self.assertAlmostEqual(seen_worlds["left"][0].pose[0], 1.0, places=5)
+            self.assertAlmostEqual(seen_worlds["left"][0].pose[1], 0.0, places=5)
+
+            zeros = {"left": [0.0] * 7, "right": [0.0] * 7}
+            fk_world = planner.fk(zeros, base_pose=body_yaw)
+            # Local ee=(0.3, 0.2, 0.4) + tool_offset=(0.181, 0, 0) => local grasp=(0.481, 0.2, 0.4).
+            # Rotated +90 deg around Z => (-0.2, 0.481, 0.4) + (1.0, 2.0, 0.8) = (0.8, 2.481, 1.2).
+            self.assertAlmostEqual(fk_world["left"].position[0], 0.8, places=5)
+            self.assertAlmostEqual(fk_world["left"].position[1], 2.481, places=5)
+            self.assertAlmostEqual(fk_world["left"].position[2], 1.2, places=5)
+            solved = planner.solve_step(zeros, {"left": fk_world["left"]}, base_pose=body_yaw)
+            self.assertTrue(all(abs(v) < 1e-5 for v in solved["left"]), solved)
+
+            native_root = os.environ.get("H1_NATIVE_ROOT")
+            if native_root and Path(native_root).is_dir():
+                import xml.etree.ElementTree as ET
+                from evoab.embody.runtime.curobo_planner import _sanitize_urdf_for_curobo
+                from evoab.embody.zerith_h1.adapter import ZerithH1
+                from evoab.envs.protocol.contracts import TorsoCommand
+
+                src_urdf = Path(native_root) / "assets" / "urdf" / "Zerith_H1_PRO.urdf"
+                patched_urdf, tmp_urdf = _sanitize_urdf_for_curobo(src_urdf)
+                try:
+                    self.assertIsNotNone(tmp_urdf)
+                    self.assertNotEqual(patched_urdf, src_urdf)
+                    patched_root = ET.parse(patched_urdf).getroot()
+                    lw_vel = float(
+                        patched_root.find(".//joint[@name='left_wrist_roll_joint']/limit").attrib["velocity"]
+                    )
+                    self.assertAlmostEqual(lw_vel, 16.747, places=3)
+                finally:
+                    if tmp_urdf is not None:
+                        tmp_urdf.unlink(missing_ok=True)
+
+                # Build a mock backend whose FK/IK aligns with live MuJoCo grasp sites in body_yaw_link frame.
+                probe_h1 = ZerithH1(Path(native_root), "h1_probe", 50)
+                home_joints = {s: list(probe_h1.read_state().arms[s].joints) for s in ("left", "right")}
+                home_world = {s: probe_h1.read_state().arms[s].control_pose for s in ("left", "right")}
+                by_pose = probe_h1._body_yaw_world_pose()
+                probe_h1.close()
+
+                from evoab.embody.runtime import pose_compose, pose_inverse
+
+                inv_offset = pose_inverse(Pose(position=(0.181, 0.0, 0.0), quaternion=(1.0, 0.0, 0.0, 0.0)))
+                home_ee_local = {
+                    s: pose_compose(pose_compose(pose_inverse(by_pose), home_world[s]), inv_offset)
+                    for s in ("left", "right")
+                }
+
+                class _H1StationaryMockBackend:
+                    def __init__(self, side: str) -> None:
+                        self.side = side
+                        self.world_updates = 0
+
+                    def update_world(self, obstacles):
+                        self.world_updates += 1
+
+                    def fk(self, joints: list[float]) -> Pose:
+                        return home_ee_local[self.side]
+
+                    def solve_ik(self, seed_joints: list[float], target: Pose) -> ArmIKResult:
+                        return ArmIKResult(success=True, joints=list(home_joints[self.side]), position_error_m=0.0, rotation_error_rad=0.0)
+
+                    def plan_single(self, start_joints: list[float], target: Pose) -> ArmPlanResult:
+                        return ArmPlanResult(success=True, trajectory=[list(home_joints[self.side])], dt_s=0.04)
+
+                    def close(self) -> None:
+                        pass
+
+                h1_backends: dict[str, _H1StationaryMockBackend] = {}
+                h1_planner = CuRoboMotionPlanner(
+                    cfg,
+                    backend_factory=lambda s, _a, _c: h1_backends.setdefault(s, _H1StationaryMockBackend(s)),
+                )
+                h1 = ZerithH1(Path(native_root), "h1_curobo", 50, curobo_planner=h1_planner)
+                try:
+                    self.assertEqual(h1.description.metadata.get("motion_execution"), "wholepath")
+                    # Lift torso by +4 cm and verify step_path re-syncs dynamic world obstacles and succeeds.
+                    torso_receipt = h1.step_body(TorsoCommand(lift_m=0.40))
+                    self.assertTrue(torso_receipt.accepted)
+                    state_now = h1.read_state()
+                    arm_receipt = h1.step_path(
+                        PathCommand(
+                            arms={
+                                "left": ArmCommand(pose=state_now.arms["left"].control_pose, gripper=1.0),
+                                "right": JointTarget(joints=state_now.arms["right"].joints, gripper=1.0),
+                            },
+                            max_segments=10,
+                            segment_m=0.02,
+                        )
+                    )
+                    self.assertTrue(arm_receipt.accepted, arm_receipt.diagnostics)
+                    self.assertGreaterEqual(h1_backends["left"].world_updates, 1)
+                finally:
+                    h1.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

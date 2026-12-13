@@ -1,0 +1,123 @@
+# Generated from evoab/embody/r1_lite/self_collision.py capsule geometry
+# (OpenGalaxea/GalaxeaManipSim @ abe7f5161eeaa150e6eaffdf443af5df7f23f356).
+# Override urdf_path, base_link, or ee_link via [planner.arms.<side>] in hardware TOML.
+robot_cfg:
+  kinematics:
+    format_version: 2.0
+    urdf_path: robot.urdf
+    base_link: base_link
+    tool_frames: [left_gripper_link]
+    lock_joints: {torso_joint1: 0.0, torso_joint2: 0.0, torso_joint3: 0.0}
+    collision_link_names: [left_arm_base_link, left_arm_link1, left_arm_link2, left_arm_link3,
+      left_arm_link4, left_arm_link5, left_arm_link6, left_gripper_link]
+    collision_spheres:
+      left_arm_base_link:
+      - center: [-0.023823, 0.000241, 0.037682]
+        radius: 0.033205
+      - center: [-0.007873, 0.000241, 0.037682]
+        radius: 0.033205
+      - center: [0.008076, 0.000241, 0.037682]
+        radius: 0.033205
+      - center: [0.024026, 0.000241, 0.037682]
+        radius: 0.033205
+      left_arm_link1:
+      - center: [0.0, -0.001995, 0.022944]
+        radius: 0.025499
+      - center: [0.0, -0.001995, 0.037296]
+        radius: 0.025499
+      - center: [0.0, -0.001995, 0.051647]
+        radius: 0.025499
+      - center: [0.0, -0.001995, 0.065999]
+        radius: 0.025499
+      left_arm_link2:
+      - center: [-0.235591, -0.030264, -0.000305]
+        radius: 0.029433
+      - center: [-0.2172, -0.030264, -0.000305]
+        radius: 0.029433
+      - center: [-0.19881, -0.030264, -0.000305]
+        radius: 0.029433
+      - center: [-0.180419, -0.030264, -0.000305]
+        radius: 0.029433
+      - center: [-0.162028, -0.030264, -0.000305]
+        radius: 0.029433
+      - center: [-0.143637, -0.030264, -0.000305]
+        radius: 0.029433
+      - center: [-0.125246, -0.030264, -0.000305]
+        radius: 0.029433
+      - center: [-0.106855, -0.030264, -0.000305]
+        radius: 0.029433
+      - center: [-0.088464, -0.030264, -0.000305]
+        radius: 0.029433
+      - center: [-0.070073, -0.030264, -0.000305]
+        radius: 0.029433
+      - center: [-0.051682, -0.030264, -0.000305]
+        radius: 0.029433
+      left_arm_link3:
+      - center: [0.024216, -0.030416, 0.059683]
+        radius: 0.056609
+      - center: [0.053973, -0.030416, 0.059683]
+        radius: 0.056609
+      - center: [0.083731, -0.030416, 0.059683]
+        radius: 0.056609
+      - center: [0.113488, -0.030416, 0.059683]
+        radius: 0.056609
+      left_arm_link4:
+      - center: [0.056836, -0.025949, 0.018693]
+        radius: 0.043361
+      - center: [0.056836, -0.025949, 0.036259]
+        radius: 0.043361
+      - center: [0.056836, -0.025949, 0.053826]
+        radius: 0.043361
+      left_arm_link5:
+      - center: [0.002265, 0.0, -0.053931]
+        radius: 0.019805
+      - center: [0.002265, 0.0, -0.043655]
+        radius: 0.019805
+      - center: [0.002265, 0.0, -0.033379]
+        radius: 0.019805
+      - center: [0.002265, 0.0, -0.023103]
+        radius: 0.019805
+      left_arm_link6:
+      - center: [0.006854, -0.012312, -1.1e-05]
+        radius: 0.011584
+      - center: [0.006854, -0.006156, -1.1e-05]
+        radius: 0.011584
+      - center: [0.006854, 0.0, -1.1e-05]
+        radius: 0.011584
+      - center: [0.006854, 0.006157, -1.1e-05]
+        radius: 0.011584
+      - center: [0.006854, 0.012313, -1.1e-05]
+        radius: 0.011584
+      left_gripper_link:
+      - center: [-0.030455, -0.026501, -1.0e-06]
+        radius: 0.024468
+      - center: [-0.030455, -0.01325, -1.0e-06]
+        radius: 0.024468
+      - center: [-0.030455, 0.0, -1.0e-06]
+        radius: 0.024468
+      - center: [-0.030455, 0.013251, -1.0e-06]
+        radius: 0.024468
+      - center: [-0.030455, 0.026501, -1.0e-06]
+        radius: 0.024468
+    collision_sphere_buffer: 0.0
+    self_collision_buffer: {left_arm_base_link: 0.0, left_arm_link1: 0.0, left_arm_link2: 0.0,
+      left_arm_link3: 0.0, left_arm_link4: 0.0, left_arm_link5: 0.0, left_arm_link6: 0.0,
+      left_gripper_link: 0.0}
+    self_collision_ignore:
+      left_arm_base_link: [left_arm_link1]
+      left_arm_link1: [left_arm_base_link, left_arm_link2]
+      left_arm_link2: [left_arm_link1, left_arm_link3]
+      left_arm_link3: [left_arm_link2, left_arm_link4]
+      left_arm_link4: [left_arm_link3, left_arm_link5, left_arm_link6]
+      left_arm_link5: [left_arm_link4, left_arm_link6]
+      left_arm_link6: [left_arm_link4, left_arm_link5, left_gripper_link]
+      left_gripper_link: [left_arm_link6]
+    cspace:
+      joint_names: [left_arm_joint1, left_arm_joint2, left_arm_joint3, left_arm_joint4,
+        left_arm_joint5, left_arm_joint6]
+      default_joint_position: [0.0, 1.0, -1.4, 0.0, 0.4, 0.0]
+      cspace_distance_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      null_space_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      max_acceleration: 4.0
+      max_jerk: 40.0
+  load_dynamics: false

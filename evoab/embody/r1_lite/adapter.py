@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
+import tomllib
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -10,9 +12,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from evoab.embody.runtime import (
     ArmSample,
     ArmTopology,
+    CuRoboConfig,
+    CuRoboMotionPlanner,
     DispatchRefused,
+    DriverPathCommand,
     DriverReceipt,
     DriverStepCommand,
+    KinematicsModel,
+    MotionPlanner,
     RobotEpisodeAdapter,
     RobotSample,
     RobotTopology,
@@ -42,6 +49,9 @@ class HardwareConfig(BaseModel):
     wrist_topics: dict[Literal["left", "right"], str] = Field(default_factory=dict)
     workspace: dict[Literal["left", "right"], Workspace] = Field(default_factory=dict)
     kinematics: KinematicsConfig | None = None
+    planner: CuRoboConfig | None = None
+    motion_execution: Literal["stepwise", "wholepath"] = "stepwise"
+    path_waypoint_period_s: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
     control_period_s: float = Field(default=CONTROL_PERIOD_S, ge=0.05, le=1, allow_inf_nan=False)
     feedback_timeout_s: float = Field(default=2.0, ge=0.5, le=15, allow_inf_nan=False)
     feedback_max_age_s: float = Field(default=0.3, gt=0, le=1, allow_inf_nan=False)
@@ -61,6 +71,21 @@ class HardwareConfig(BaseModel):
     @property
     def camera_topics(self) -> dict[str, str]:
         return {"scene": self.scene_topic, **{f"{side}_wrist": topic for side, topic in self.wrist_topics.items()}}
+
+
+def load_hardware_config(path: Path) -> HardwareConfig:
+    """Parse an R1 Lite hardware TOML file and resolve relative URDF/cuRobo paths."""
+    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    config = HardwareConfig.model_validate(raw)
+    updates: dict[str, object] = {}
+    if config.kinematics is not None:
+        urdf = config.kinematics.urdf.expanduser()
+        if not urdf.is_absolute():
+            urdf = (path.parent / urdf).resolve()
+        updates["kinematics"] = config.kinematics.model_copy(update={"urdf": urdf})
+    if config.planner is not None:
+        updates["planner"] = config.planner.resolve_paths(path.parent)
+    return config.model_copy(update=updates) if updates else config
 
 
 class RobotState(BaseModel):
@@ -137,9 +162,10 @@ class R1LiteMotionDriver:
             control_frequency_hz=freq,
             max_episode_steps=self.config.max_episode_steps,
             physical_hardware=True,
-            motion_execution="stepwise",
+            motion_execution=self.config.motion_execution,
             max_step_m=self.config.max_step_m,
             max_step_rad=self.config.max_step_rad,
+            max_joint_step_rad=self.config.max_step_rad,
             motion_parameters={
                 "max_step_m": self.config.max_step_m,
                 "position_tolerance_m": 0.03,
@@ -178,7 +204,10 @@ class R1LiteMotionDriver:
     def read_state(self, *, fresh: bool = False) -> RobotSample:
         return self._decode_sample(self.transport.request("read", cameras=[], fresh=fresh))
 
-    def execute_step(self, command: DriverStepCommand) -> DriverReceipt:
+    @staticmethod
+    def _encode_step_targets(command: DriverStepCommand) -> dict[str, dict]:
+        if set(command.arms) != set(ARMS):
+            raise DispatchRefused("R1 Lite step command must include both left and right arms")
         payload = {}
         for side, target in command.arms.items():
             if target.pose is None:
@@ -188,6 +217,10 @@ class R1LiteMotionDriver:
                 "gripper": target.gripper,
                 "send_gripper": target.send_gripper,
             }
+        return payload
+
+    def execute_step(self, command: DriverStepCommand) -> DriverReceipt:
+        payload = self._encode_step_targets(command)
         raw = self.transport.request("step", targets=payload, frame_id=command.frame_id)
         sample = self._decode_sample(raw)
         return DriverReceipt(
@@ -196,6 +229,31 @@ class R1LiteMotionDriver:
             sample=sample,
             stop_confirmed=None,
             diagnostics={"sdk_feedback": "post_dispatch"},
+        )
+
+    def execute_path(self, command: DriverPathCommand) -> DriverReceipt:
+        """Stream a preflighted pose trajectory sequentially through the ROS 2 SDK worker."""
+        waypoints = [
+            {"targets": self._encode_step_targets(wp), "frame_id": wp.frame_id}
+            for wp in command.waypoints
+        ]
+        dt_s = float(
+            self.config.path_waypoint_period_s
+            if self.config.path_waypoint_period_s is not None
+            else (command.dt_s if command.dt_s is not None else self.config.control_period_s)
+        )
+        raw = self.transport.request("step_path", waypoints=waypoints, dt_s=dt_s)
+        sample = self._decode_sample(raw)
+        return DriverReceipt(
+            dispatched=True,
+            accepted=True,
+            sample=sample,
+            stop_confirmed=None,
+            diagnostics={
+                "sdk_feedback": "post_path_dispatch",
+                "waypoints_dispatched": len(waypoints),
+                "executed_steps": len(waypoints),
+            },
         )
 
     def hold_or_stop(self) -> bool:
@@ -275,6 +333,8 @@ class R1LiteHardware(RobotEpisodeAdapter):
         instruction: str,
         camera_transport: Transport | None = None,
         allow_motion: bool = True,
+        kinematics: KinematicsModel | None = None,
+        planner: MotionPlanner | None = None,
     ) -> None:
         self.config = config
         driver = R1LiteMotionDriver(transport, config)
@@ -283,31 +343,56 @@ class R1LiteHardware(RobotEpisodeAdapter):
             if camera_transport is not None
             else R1LiteCameraDriver(transport, config, dedicated=False)
         )
-        kinematics = None
-        if config.kinematics is not None:
-            model = config.kinematics
-            ik = load_hardware_kinematics(
-                model.urdf,
-                model.base_link,
-                model.tip_links,
-                {side: arm_joints(side) for side in ARMS},
-                model.guards,
-                capsule_self_collision=model.capsule_self_collision,
+        planner_model: MotionPlanner | None = None
+        owns_planner = False
+        try:
+            if planner is not None:
+                planner_model = planner
+            elif config.planner is not None:
+                planner_model = CuRoboMotionPlanner(config.planner)
+                owns_planner = True
+
+            kinematics_model = kinematics
+            if kinematics_model is None:
+                if config.kinematics is not None:
+                    model = config.kinematics
+                    ik = load_hardware_kinematics(
+                        model.urdf,
+                        model.base_link,
+                        model.tip_links,
+                        {side: arm_joints(side) for side in ARMS},
+                        model.guards,
+                        capsule_self_collision=model.capsule_self_collision,
+                    )
+                    kinematics_model = R1LiteKinematicsModel(ik)
+                elif (
+                    planner_model is not None
+                    and callable(getattr(planner_model, "fk", None))
+                    and callable(getattr(planner_model, "check_joint_pose_path", None))
+                ):
+                    kinematics_model = planner_model  # type: ignore[assignment]
+
+            super().__init__(
+                driver,
+                episode_id=episode_id,
+                task=task,
+                instruction=instruction,
+                kinematics=kinematics_model,
+                planner=planner_model,
+                cameras=cameras,
+                workspace=config.workspace,
+                feedback_max_age_s=None,
+                identity_metadata={"sdk_version": config.sdk_version},
+                allow_motion=allow_motion,
+                verify_fk_on_init=True,
             )
-            kinematics = R1LiteKinematicsModel(ik)
-        super().__init__(
-            driver,
-            episode_id=episode_id,
-            task=task,
-            instruction=instruction,
-            kinematics=kinematics,
-            cameras=cameras,
-            workspace=config.workspace,
-            feedback_max_age_s=None,
-            identity_metadata={"sdk_version": config.sdk_version},
-            allow_motion=allow_motion,
-            verify_fk_on_init=True,
-        )
+        except BaseException:
+            if owns_planner and planner_model is not None:
+                close_planner = getattr(planner_model, "close", None)
+                if callable(close_planner):
+                    close_planner()
+            raise
+
         if camera_transport is None:
             # Shared transport shares the owner thread with motion calls.
             self.__dict__.pop("capture_cameras", None)
@@ -325,4 +410,5 @@ __all__ = [
     "RobotState",
     "Transport",
     "Workspace",
+    "load_hardware_config",
 ]

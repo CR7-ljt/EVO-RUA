@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Extend cuRobo 2.0 multi-seed IK and `wholepath` collision-free trajectory
+  planning to **Galaxea R1 Lite** (`evoab/embody/r1_lite/`) and **Zerith H1
+  Pro** (`evoab/embody/zerith_h1/`):
+  - Shared `CuRoboMotionPlanner` (`evoab/embody/runtime/curobo_planner.py`) adds
+    SE(3) `tool_pose_offset` tip transforms, dynamic `base_pose` + `update_world`
+    obstacle synchronization with pre-allocated OBB CUDA-graph cache, URDF
+    subtree `lock_joints` filtering, nearest-`2π` wrap folding, and shared
+    `capsule_to_spheres` / `box_to_spheres` samplers; `RobotEpisodeAdapter`
+    resolves intermediate FK poses for pose-native `wholepath` drivers.
+  - Packaged `r1_lite_{left,right}.yml` (`r1_lite/curobo_config.py`, derived
+    from `r1_lite/self_collision.py`) and added optional `[planner]` +
+    `wholepath` `execute_path` / `step_path` support to `R1LiteHardware`,
+    `ros2_worker.py`, and `r1_lite/mujoco_sim.py` (`--curobo`).
+  - Packaged `zerith_h1_{left,right}.yml` (`zerith_h1/curobo_config.py`, derived
+    from `zerith_h1/model.py` collision proxies in `body_yaw_link` coordinates
+    with `+0.181 m` fingertip offset) and added optional `--curobo` /
+    `--planner-config` `wholepath` arm planning with live base/torso obstacle
+    synchronization to `ZerithH1` (`zerith_h1/adapter.py`, `mujoco_sim.py`).
+
 - Propagate backend-reported `opening_statuses` (`stalled`) and real executed
   native step counts in `wholepath` motion and gripper feedback
   (`evoab/tools/gripper/motion.py`), so stationary gripper holds on objects

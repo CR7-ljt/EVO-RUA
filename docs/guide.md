@@ -229,7 +229,12 @@ cooperate within the arm group.
 `check_move_feasibility` accepts the same targets, samples the swept robot
 collision proxies and identifies a colliding pair or violated limit. For a base
 collision it reports the turn or drive phase and the fraction reached. A check leaves the
-live episode untouched. `get_robot_status` reads the drive axle centre and
+live episode untouched. Pass `--curobo` (or `--planner-config FILE`) on a CUDA
+host with cuRobo 2.0 installed to switch arm planning to `wholepath` GPU
+multi-seed IK and collision-free trajectory generation using the packaged
+`evoab/embody/zerith_h1/curobo/zerith_h1_{left,right}.yml` templates while
+preserving `base_motion`, `torso_motion`, and live MuJoCo swept-contact checks.
+`get_robot_status` reads the drive axle centre and
 heading in the world frame, torso joints, and world-frame hand poses. Moving
 cameras publish extrinsics at capture time. The `pick_block` task succeeds
 when a gripper holds the red block at least 5 cm above its starting position.
@@ -258,8 +263,13 @@ Enable it in MuJoCo with `--pose-path-ik` when testing a hardware setup with
 `[kinematics]` configured as described below. Leave it off when the hardware
 bridge has no verified model. Pass the same hardware TOML with
 `--hardware-config FILE` to apply its kinematic guards and controller joint
-limits to the simulator's robot model. The check uses measured arm joints
-and the nominal `move` waypoints.
+limits (or its `[planner]` cuRobo configuration) to the simulator's robot model,
+or pass `--curobo` on a CUDA host with cuRobo 2.0 installed to run `wholepath`
+multi-seed GPU IK and collision-free trajectory planning with the packaged
+`evoab/embody/r1_lite/curobo/r1_lite_{left,right}.yml` templates (and set
+`motion_execution = "wholepath"` with `[planner]` in the hardware TOML to stream
+planned pose trajectories through the ROS 2 SDK worker). The check uses measured
+arm joints and the nominal `move` waypoints.
 
 On the remote Linux simulation runner, install Python 3.11 or newer and an
 offscreen OpenGL provider. For example, use `libosmesa6` on Debian or Ubuntu.

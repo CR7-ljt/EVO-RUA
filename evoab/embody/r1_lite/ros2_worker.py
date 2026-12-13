@@ -184,6 +184,31 @@ class SDK:
                 self.last_dispatch_ns = self.node.get_clock().now().nanoseconds
                 after = self.last_dispatch_ns + int(self.args.period * 1e9)
                 data = self.read(after=after)
+            elif request["operation"] == "step_path":
+                waypoints = request["waypoints"]
+                if not waypoints:
+                    raise ValueError("step_path requires at least one waypoint")
+                dt_s = max(0.0, float(request.get("dt_s", self.args.period)))
+                # Preflight all waypoints before publishing any message so subscriber errors leave dispatched=False.
+                probe_stamp = self.node.get_clock().now()
+                for wp in waypoints:
+                    self.prepare(wp["targets"], wp["frame_id"], probe_stamp)
+                for index, wp in enumerate(waypoints):
+                    stamp = self.node.get_clock().now()
+                    messages = self.prepare(wp["targets"], wp["frame_id"], stamp)
+                    dispatched = True
+                    for pub, message in messages:
+                        pub.publish(message)
+                    self.last_dispatch_ns = self.node.get_clock().now().nanoseconds
+                    if index + 1 < len(waypoints) and dt_s > 0:
+                        wait_until = time.monotonic() + dt_s
+                        while True:
+                            rem = wait_until - time.monotonic()
+                            if rem <= 0:
+                                break
+                            rclpy.spin_once(self.node, timeout_sec=min(rem, 0.02))
+                after = self.last_dispatch_ns + int(self.args.period * 1e9)
+                data = self.read(after=after)
             else:
                 raise ValueError("Unknown SDK worker operation")
             return json.dumps({"data": data}, allow_nan=False)
