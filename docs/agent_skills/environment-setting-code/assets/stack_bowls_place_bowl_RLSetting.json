@@ -2,6 +2,7 @@
   "schema_version": 3,
   "task": "stack_bowls",
   "subtask": "place_bowl",
+  "action_primitive": "place_object",
   "status": "draft",
   "environment": {
     "benchmark": "robodojo",
@@ -402,6 +403,7 @@
     }
   ],
   "training": {
+    "adapter": null,
     "rounds": [
       {
         "start_stage": "release_and_settle",
