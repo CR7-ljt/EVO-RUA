@@ -47,7 +47,11 @@ ordered by priority. Each candidate includes these fields.
 - `objects` lists the relevant simulated object identifiers from the official
   RoboDojo layout JSON.
 - `entry_state`, `done_state`, and `goal_description` separately specify the
-  subtask's start state, observable completion state, and local goal.
+  subtask's start state, observable completion state, and local goal using
+  qualitative relative geometry, grasp, and contact relationships. Do not
+  hardcode absolute world coordinates, single-run workspace bounds, or
+  object-specific numeric thresholds here; keep numbers restricted to
+  `evidence` and `success_reference`.
 - `evidence` records quantitative metrics across the compared runs for
   prioritization: `runs_analyzed`, `failed_runs_stopped_here`,
   `success_retries`, `duration_share`, and `failure_modes` (physical
