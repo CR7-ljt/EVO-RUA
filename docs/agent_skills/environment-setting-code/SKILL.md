@@ -13,9 +13,12 @@ that same subtask, and the requested sample counts.
 
 - Split the successful reference into complete atomic actions. Each action
   becomes a stage with a success condition that can be checked on its own.
-- Define entry, success, and failure conditions using geometry, grasp, or
-  contact relationships. Set thresholds and coordinate frames from the task
-  and reference.
+- Define entry, success, and failure conditions using relative geometry,
+  grasp, or contact relationships. Use explicit numeric thresholds only for
+  stage acceptance and failure checks, and express them relative to the target
+  object, gripper, or support surface (such as lift clearance or alignment
+  tolerance) rather than copying absolute world coordinates, workspace bounds,
+  or object-specific sizes from a single reference trajectory.
 - Prefer sparse rewards. Award +1 once when the stage succeeds and −1 once
   when it explicitly fails. Give 0 on other steps. A dense reward can use
   reduction in a measured geometric error.

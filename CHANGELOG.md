@@ -12,8 +12,13 @@
     exclude planner/IK rejections (`planning_rejected`, `ik_failed`) and API
     errors from RL bottleneck detection.
   - Replace free-form `description` with structured `entry_state`, `done_state`,
-    and `goal_description`, and add `action_primitive` and quantitative
-    `evidence` fields for downstream prioritization.
+    and `goal_description` (qualitative relative geometry/grasp/contact
+    wording without hardcoded numbers), and add `action_primitive` and
+    quantitative `evidence` fields for downstream prioritization.
+  - Update `docs/agent_skills/environment-setting-code/SKILL.md` to restrict
+    explicit numeric thresholds to stage acceptance and failure checks
+    expressed relative to the target object, gripper, or support surface rather
+    than single-trajectory absolute values.
 
 - Extend cuRobo 2.0 multi-seed IK and `wholepath` collision-free trajectory
   planning to **Galaxea R1 Lite** (`evoab/embody/r1_lite/`) and **Zerith H1
