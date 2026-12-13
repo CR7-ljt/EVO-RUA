@@ -11,8 +11,8 @@
   - Add root-cause filtering to prefer same-`agent_revision` comparisons and
     exclude planner/IK rejections (`planning_rejected`, `ik_failed`) and API
     errors from RL bottleneck detection.
-  - Replace free-form `description` with structured `entry_state`, `local_goal`,
-    and `completion_condition`, and add `action_primitive` and quantitative
+  - Replace free-form `description` with structured `entry_state`, `done_state`,
+    and `goal_description`, and add `action_primitive` and quantitative
     `evidence` fields for downstream prioritization.
 
 - Extend cuRobo 2.0 multi-seed IK and `wholepath` collision-free trajectory
