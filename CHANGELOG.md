@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Refine the `subtask-rl-detection` skill (`docs/agent_skills/subtask-rl-detection/SKILL.md`)
+  and its `taskname_subtasks.json` handoff contract:
+  - Keep the verified full-episode success requirement (`task_success = true`),
+    incorporate `env.json` and the official RoboDojo layout JSON for exact
+    simulator `objects` names, and anchor `success_reference` on `start_step` /
+    `end_step` (`native_step`) alongside `start_frame` / `end_frame`.
+  - Add root-cause filtering to prefer same-`agent_revision` comparisons and
+    exclude planner/IK rejections (`planning_rejected`, `ik_failed`) and API
+    errors from RL bottleneck detection.
+  - Replace free-form `description` with structured `entry_state`, `local_goal`,
+    and `completion_condition`, and add `action_primitive` and quantitative
+    `evidence` fields for downstream prioritization.
+
 - Extend cuRobo 2.0 multi-seed IK and `wholepath` collision-free trajectory
   planning to **Galaxea R1 Lite** (`evoab/embody/r1_lite/`) and **Zerith H1
   Pro** (`evoab/embody/zerith_h1/`):
