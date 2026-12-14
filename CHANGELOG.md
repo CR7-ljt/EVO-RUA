@@ -25,6 +25,13 @@
     actions, lightweight JSON/NPZ state snapshots without dynamic-scene
     special-casing), and define the two-pass (`draft` smoke → full `>= 20 × 50`
     `ready`) sampling workflow.
+  - Add the real-GPU-verified reference RoboDojo grasp adapter template
+    (`docs/agent_skills/environment-setting-code/assets/robodojo_grasp_adapter_template.py`)
+    and codify mid-air `grasp_hold` snapshot restoration (initializing the
+    gripper near its measured holding opening rather than wide open `1.0`),
+    task-level `end_flag` isolation, and render flushing in
+    `docs/agent_skills/environment-setting-code/SKILL.md` and
+    `docs/benchmarks.md`.
 
 - Extend cuRobo 2.0 multi-seed IK and `wholepath` collision-free trajectory
   planning to **Galaxea R1 Lite** (`evoab/embody/r1_lite/`) and **Zerith H1
