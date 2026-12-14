@@ -58,6 +58,7 @@ namespaces = false
 
 [tool.setuptools.package-data]
 "evoab.embody.openarm" = ["*.toml", "Dockerfile", "*.sdf", "curobo/*.yml"]
+"evoab.embody.piper" = ["curobo/*.yml"]
 "evoab.embody.r1_lite" = ["curobo/*.yml"]
 "evoab.embody.zerith_h1" = ["curobo/*.yml"]
 "evoab" = ["py.typed"]

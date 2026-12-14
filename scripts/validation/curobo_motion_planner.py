@@ -729,12 +729,21 @@ pose = [0.0, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0]
         self.assertFalse(fb["arms"]["right"]["opening_reached"])
 
     def test_missing_curobo_raises_clear_runtime_error_at_instantiation(self):
+        import sys
+        from unittest.mock import patch
+
         cfg = CuRoboConfig(
             arms={"left": CuRoboArmConfig(robot_config_path=Path("left.yml"))},
         )
-        with self.assertRaises(RuntimeError) as ctx:
-            CuRoboMotionPlanner(cfg)
-        self.assertIn("cuRobo", str(ctx.exception))
+        unified_cfg = CuRoboConfig(
+            robot_config_path=Path("unified.yml"),
+            arms={"main": CuRoboArmConfig()},
+        )
+        with patch.dict(sys.modules, {"curobo": None, "curobo.config_io": None}):
+            for item in (cfg, unified_cfg):
+                with self.assertRaises(RuntimeError) as ctx:
+                    CuRoboMotionPlanner(item)
+                self.assertIn("cuRobo", str(ctx.exception))
 
     def test_r1_lite_curobo_templates_and_hardware_wholepath_over_http_v4(self):
         import yaml
@@ -1049,6 +1058,459 @@ robot_config_path = "curobo/r1_lite_right.yml"
                     self.assertGreaterEqual(h1_backends["left"].world_updates, 1)
                 finally:
                     h1.close()
+
+    def test_unified_multi_tool_frames_planner_and_urdf_composer(self):
+        import io
+        from unittest.mock import patch
+        import xml.etree.ElementTree as ET
+        import yaml
+
+        from evoab.apps.workbench import robots as robots_cli
+        from evoab.embody.piper.curobo_config import (
+            PIPER_GRASP_OFFSET_Z,
+            build_piper_dual_curobo_config,
+            build_piper_dual_curobo_robot_cfg,
+            build_piper_single_curobo_robot_cfg,
+            piper_curobo_template_path,
+        )
+        from evoab.embody.runtime import (
+            ArmMountSpec,
+            MultiArmIKResult,
+            MultiArmPlanResult,
+            compose_multi_arm_urdf,
+            pose_from_matrix,
+        )
+        from evoab.embody.runtime.curobo_planner import _sanitize_urdf_for_curobo
+
+        # 1. Verify packaged Piper single & unified dual YAML templates match generator output.
+        single_loaded = yaml.safe_load(piper_curobo_template_path("single").read_text(encoding="utf-8"))
+        self.assertEqual(single_loaded, build_piper_single_curobo_robot_cfg())
+        dual_loaded = yaml.safe_load(piper_curobo_template_path("dual").read_text(encoding="utf-8"))
+        self.assertEqual(dual_loaded, build_piper_dual_curobo_robot_cfg())
+        dual_kin = dual_loaded["robot_cfg"]["kinematics"]
+        self.assertEqual(dual_kin["base_link"], "world_base_link")
+        self.assertEqual(dual_kin["tool_frames"], ["left_link6", "right_link6"])
+        self.assertEqual(len(dual_kin["cspace"]["joint_names"]), 12)
+        self.assertEqual(
+            dual_kin["lock_joints"],
+            {"left_joint7": 0.05, "left_joint8": 0.05, "right_joint7": 0.05, "right_joint8": 0.05},
+        )
+        # Intra-arm neighbours are ignored, while cross-arm links are NOT ignored (enabling inter-arm self-collision).
+        self.assertIn("left_link5", dual_kin["self_collision_ignore"]["left_link6"])
+        self.assertNotIn("right_link6", dual_kin["self_collision_ignore"]["left_link6"])
+
+        # 2. Verify compose_multi_arm_urdf + joint_limits intersection + `evoab robots build-curobo` CLI.
+        minimal_single_urdf = """<?xml version="1.0" encoding="utf-8"?>
+<robot name="piper_single">
+  <link name="base_link"/>
+  <link name="link1"/>
+  <joint name="joint1" type="revolute">
+    <origin xyz="0 0 0.123" rpy="0 0 0"/>
+    <parent link="base_link"/>
+    <child link="link1"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.618" upper="2.618" effort="100" velocity="3"/>
+  </joint>
+  <link name="link2"/><link name="link3"/><link name="link4"/><link name="link5"/><link name="link6"/>
+  <joint name="joint2" type="revolute"><parent link="link1"/><child link="link2"/><limit lower="0" upper="3.14" effort="100" velocity="3"/></joint>
+  <joint name="joint3" type="revolute"><parent link="link2"/><child link="link3"/><limit lower="-2.9671" upper="0" effort="100" velocity="3"/></joint>
+  <joint name="joint4" type="revolute"><parent link="link3"/><child link="link4"/><limit lower="-1.57" upper="1.57" effort="100" velocity="3"/></joint>
+  <joint name="joint5" type="revolute"><parent link="link4"/><child link="link5"/><limit lower="-1.57" upper="1.57" effort="100" velocity="3"/></joint>
+  <joint name="joint6" type="revolute"><parent link="link5"/><child link="link6"/><limit lower="-3.14" upper="3.14" effort="100" velocity="0"/></joint>
+</robot>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            single_urdf = root / "piper.urdf"
+            single_urdf.write_text(minimal_single_urdf, encoding="utf-8")
+
+            t_world_left = [
+                [1.0, 0.0, 0.0, 0.012],
+                [0.0, 1.0, 0.0, 0.595],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+            mount_left = pose_from_matrix(t_world_left)
+            self.assertAlmostEqual(mount_left.position[1], 0.595, places=6)
+
+            composed = compose_multi_arm_urdf(
+                [
+                    ArmMountSpec(
+                        name="left",
+                        urdf_path=single_urdf,
+                        mount_pose=mount_left,
+                        joint_limits={"joint3": (-2.7925, 0.087), "joint6": (-1.4835, 1.4835)},
+                    ),
+                    ArmMountSpec(
+                        name="right",
+                        urdf_path=single_urdf,
+                        joint_limits={"joint6": (-1.4835, 1.4835)},
+                    ),
+                ],
+                root / "piper_dual.urdf",
+            )
+            self.assertEqual(composed.root_link, "world_base_link")
+            self.assertEqual(len(composed.active_joints_by_arm["left"]), 6)
+            tree_root = ET.parse(composed.urdf_path).getroot()
+            j3_lim = tree_root.find(".//joint[@name='left_joint3']/limit")
+            j6_lim = tree_root.find(".//joint[@name='left_joint6']/limit")
+            assert j3_lim is not None and j6_lim is not None
+            # [-2.7925, +0.087] intersected with URDF [-2.9671, 0.0] => [-2.7925, 0.0]
+            self.assertAlmostEqual(float(j3_lim.attrib["lower"]), -2.7925, places=4)
+            self.assertAlmostEqual(float(j3_lim.attrib["upper"]), 0.0, places=4)
+            self.assertAlmostEqual(float(j6_lim.attrib["upper"]), 1.4835, places=4)
+            self.assertGreater(float(j6_lim.attrib["velocity"]), 0.0)
+
+            # Disjoint joint_limits override must raise ValueError.
+            with self.assertRaises(ValueError):
+                _sanitize_urdf_for_curobo(single_urdf, joint_limits={"joint2": (-1.0, -0.5)})
+
+            # Test CLI `evoab robots build-curobo` offline multi-arm composition.
+            spec_json = root / "mounts.json"
+            spec_json.write_text(
+                json.dumps({
+                    "root_link": "world_base_link",
+                    "arms": [
+                        {"name": "left", "urdf_path": "piper.urdf", "mount_matrix": t_world_left},
+                        {"name": "right", "urdf_path": "piper.urdf"},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            cli_out_urdf = root / "cli_dual.urdf"
+            cli_out_yaml = root / "cli_dual.yml"
+            buf = io.StringIO()
+            with patch("sys.stdout", buf):
+                robots_cli.main([
+                    "build-curobo",
+                    "--compose-spec", str(spec_json),
+                    "--single-arm-yaml", str(piper_curobo_template_path("single")),
+                    "--output-urdf", str(cli_out_urdf),
+                    "--output", str(cli_out_yaml),
+                ])
+            cli_summary = json.loads(buf.getvalue())
+            self.assertEqual(cli_summary["tool_frames"], ["left_link6", "right_link6"])
+            self.assertEqual(cli_summary["joint_count"], 12)
+            self.assertTrue(cli_out_urdf.is_file())
+            self.assertTrue(cli_out_yaml.is_file())
+
+            # 3. Verify unified multi-tool_frames CuRoboMotionPlanner joint planning & inter-arm collision detection.
+            unified_cfg = build_piper_dual_curobo_config(composed.urdf_path, wrist_camera=True)
+            self.assertTrue(unified_cfg.is_unified)
+
+            class _MockUnifiedDualBackend:
+                def __init__(self) -> None:
+                    self.plan_calls = 0
+                    self.ik_calls = 0
+                    self.world: list[CuboidObstacle] = []
+                    self.closed = False
+                    self.base_y = {"left": 0.60, "right": 0.0}
+
+                def update_world(self, obstacles):
+                    self.world = list(obstacles)
+
+                def fk(self, joints):
+                    return {
+                        side: Pose(
+                            position=(
+                                0.25 + float(joints[side][0]),
+                                self.base_y[side] + float(joints[side][1]),
+                                0.20 + float(joints[side][2]),
+                            ),
+                            quaternion=(1.0, 0.0, 0.0, 0.0),
+                        )
+                        for side in ("left", "right")
+                    }
+
+                def _targets_collide(self, seed_joints, targets) -> bool:
+                    full_fk = self.fk(seed_joints)
+                    p_left = targets.get("left", full_fk["left"]).position
+                    p_right = targets.get("right", full_fk["right"]).position
+                    return math.dist(p_left, p_right) < 0.08
+
+                def solve_ik(self, seed_joints, targets, *, held_sides=()):
+                    self.ik_calls += 1
+                    if self._targets_collide(seed_joints, targets):
+                        arm = next((s for s in ("left", "right") if s not in held_sides), "left")
+                        return MultiArmIKResult(success=False, reason="self_collision", arm=arm)
+                    out = {side: [float(v) for v in seed_joints[side]] for side in ("left", "right")}
+                    for side, pose in targets.items():
+                        if side in held_sides:
+                            continue
+                        out[side][0] = pose.position[0] - 0.25
+                        out[side][1] = pose.position[1] - self.base_y[side]
+                        out[side][2] = pose.position[2] - 0.20
+                    return MultiArmIKResult(success=True, joints=out, position_error_m=0.0, rotation_error_rad=0.0)
+
+                def plan_multi(self, start_joints, targets, *, held_sides=()):
+                    self.plan_calls += 1
+                    ik_res = self.solve_ik(start_joints, targets, held_sides=held_sides)
+                    if not ik_res.success or ik_res.joints is None:
+                        return MultiArmPlanResult(
+                            success=False,
+                            reason=ik_res.reason,
+                            arm=ik_res.arm,
+                            message="Inter-arm self-collision detected in unified multi-arm planner",
+                            planning_time_s=0.005,
+                        )
+                    goal = ik_res.joints
+                    traj = []
+                    for step in (1, 2):
+                        alpha = step / 2.0
+                        traj.append({
+                            side: (
+                                [float(v) for v in start_joints[side]]
+                                if side in held_sides
+                                else [float(a) + (float(b) - float(a)) * alpha for a, b in zip(start_joints[side], goal[side])]
+                            )
+                            for side in ("left", "right")
+                        })
+                    return MultiArmPlanResult(success=True, trajectory=traj, dt_s=0.04, planning_time_s=0.008)
+
+                def close(self) -> None:
+                    self.closed = True
+
+            mock_unified = _MockUnifiedDualBackend()
+            u_planner = CuRoboMotionPlanner(unified_cfg, unified_backend_factory=lambda _c: mock_unified)
+            self.assertTrue(u_planner.is_unified)
+            zeros = {"left": [0.0] * 6, "right": [0.0] * 6}
+            poses0 = u_planner.fk(zeros)
+            # link6 z=0.20 + tool_pose_offset (+0.135 m Z) => grasp z=0.335 m.
+            self.assertAlmostEqual(poses0["left"].position[2], 0.20 + PIPER_GRASP_OFFSET_Z, places=6)
+
+            # Simultaneous 2-arm move uses ONE joint plan_multi call and subdivides in lockstep.
+            dual_plan = u_planner.plan_path(
+                zeros,
+                {
+                    "left": Pose(position=(0.45, 0.55, 0.335), quaternion=(1.0, 0.0, 0.0, 0.0)),
+                    "right": Pose(position=(0.35, 0.05, 0.335), quaternion=(1.0, 0.0, 0.0, 0.0)),
+                },
+                max_joint_step_rad=0.06,
+            )
+            self.assertIsInstance(dual_plan, PlannedPath)
+            assert isinstance(dual_plan, PlannedPath)
+            self.assertEqual(mock_unified.plan_calls, 1)
+            self.assertEqual(dual_plan.diagnostics["mode"], "unified_multi_arm")
+            # Left delta is 0.20 rad, right delta is 0.10 rad -> lockstep ratio delta_L / delta_R == 2.0 at every waypoint!
+            for wp in dual_plan.waypoints:
+                self.assertAlmostEqual(wp["left"][0], 2.0 * wp["right"][0], places=6)
+
+            # Crossing both arms into the same 3D point triggers native inter-arm self_collision in check_joint_pose_path & plan_path!
+            clash_pose = Pose(position=(0.35, 0.30, 0.335), quaternion=(1.0, 0.0, 0.0, 0.0))
+            clash_check = u_planner.check_joint_pose_path(zeros, [{"left": clash_pose, "right": clash_pose}])
+            self.assertIsNotNone(clash_check)
+            assert clash_check is not None
+            self.assertEqual(clash_check.reason, "self_collision")
+
+            clash_plan = u_planner.plan_path(zeros, {"left": clash_pose, "right": clash_pose})
+            self.assertIsInstance(clash_plan, PlanningFailure)
+            assert isinstance(clash_plan, PlanningFailure)
+            self.assertEqual(clash_plan.reason, "self_collision")
+            u_planner.close()
+            self.assertTrue(mock_unified.closed)
+
+    def test_piper_can_driver_and_hardware_wholepath_over_http_v4(self):
+        import struct
+
+        from evoab.embody.piper.can_driver import (
+            FEEDBACK_CAN_IDS,
+            PiperArmChannelConfig,
+            PiperCanConfig,
+            PiperCanDriver,
+            PiperChannelFeedback,
+            decode_piper_can_fragments,
+        )
+        from evoab.embody.piper.curobo_config import build_piper_dual_curobo_config
+        from evoab.embody.piper.server import PiperHardwareConfig, build_piper_hardware_adapter
+        from evoab.embody.runtime import MultiArmIKResult, MultiArmPlanResult
+
+        # 1. Verify raw CAN 0x2A1..0x2A8 decoder (joints in millidegrees, gripper width in micrometres).
+        now_m = time.monotonic()
+        fragments = {
+            0x2A1: (now_m, bytes([0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00])),
+            0x2A2: (now_m, struct.pack(">ii", 250_000, 0)),
+            0x2A3: (now_m, struct.pack(">ii", 200_000, 0)),
+            0x2A4: (now_m, struct.pack(">ii", 0, 0)),
+            0x2A5: (now_m, struct.pack(">ii", 10_000, 20_000)),
+            0x2A6: (now_m, struct.pack(">ii", -30_000, 0)),
+            0x2A7: (now_m, struct.pack(">ii", 0, 45_000)),
+            0x2A8: (now_m, struct.pack(">ihBB", 35_000, 1000, 0, 0)),
+        }
+        decoded = decode_piper_can_fragments(fragments)
+        self.assertTrue(decoded.can_control)
+        self.assertTrue(decoded.joint_mode)
+        self.assertFalse(decoded.fault)
+        self.assertAlmostEqual(decoded.joints_rad[0], math.radians(10.0), places=6)
+        self.assertAlmostEqual(decoded.joints_rad[5], math.radians(45.0), places=6)
+        self.assertAlmostEqual(decoded.gripper_width_m, 0.035, places=6)
+
+        # 2. Verify read-only probe mode never constructs any command writer, and supervised mode executes wholepath + stall detection.
+        class _SimPiperBus:
+            def __init__(self, *, stall_at_width_m: float | None = None) -> None:
+                self.joints = [0.0, 0.2, -0.4, 0.0, 0.0, 0.0]
+                self.width_m = 0.070
+                self.stall_at_width_m = stall_at_width_m
+                self.fault = False
+                self.writes = 0
+                self.holds = 0
+
+            def read(self) -> PiperChannelFeedback:
+                return PiperChannelFeedback(
+                    joints_rad=tuple(self.joints),  # type: ignore[arg-type]
+                    gripper_width_m=self.width_m,
+                    gripper_force_n=1.0,
+                    can_control=True,
+                    joint_mode=True,
+                    fault=self.fault,
+                    fault_detail="overcurrent" if self.fault else None,
+                    motion_status_code=0,
+                    received_at=time.time(),
+                    receive_skew_s=0.001,
+                )
+
+            def send_joints_and_gripper(self, joints_rad, *, opening_m, effort_n, speed_percent) -> None:
+                del effort_n, speed_percent
+                self.writes += 1
+                self.joints = [float(q) for q in joints_rad]
+                if opening_m is not None:
+                    if self.stall_at_width_m is not None:
+                        self.width_m = max(self.stall_at_width_m, float(opening_m))
+                    else:
+                        self.width_m = float(opening_m)
+
+            def hold_joints(self, joints_rad, *, speed_percent) -> None:
+                del speed_percent
+                self.holds += 1
+                self.joints = [float(q) for q in joints_rad]
+
+            def close(self) -> None:
+                pass
+
+        self.assertEqual(len(FEEDBACK_CAN_IDS), 8)
+        buses = {
+            "left": _SimPiperBus(stall_at_width_m=0.028),
+            "right": _SimPiperBus(),
+        }
+        can_cfg = PiperCanConfig(
+            channels={
+                "left": PiperArmChannelConfig(interface="can0"),
+                "right": PiperArmChannelConfig(interface="can1"),
+            },
+            path_waypoint_period_s=0.005,
+            poll_interval_s=0.005,
+            gripper_stall_window_s=0.03,
+            settle_timeout_s=0.3,
+        )
+
+        writer_constructed = False
+
+        def _forbid_writer(_side, _ch):
+            nonlocal writer_constructed
+            writer_constructed = True
+            raise AssertionError("Read-only allow_motion=False must never instantiate a CAN writer")
+
+        ro_driver = PiperCanDriver(
+            can_cfg,
+            allow_motion=False,
+            reader_factory=lambda side, _ch: buses[side],
+            writer_factory=_forbid_writer,
+        )
+        self.assertFalse(writer_constructed)
+        ro_state = ro_driver.read_state()
+        self.assertTrue(ro_state.health.ready)
+        self.assertAlmostEqual(ro_state.arms["left"].gripper, 1.0, places=4)
+        ro_driver.close()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            u_cfg = build_piper_dual_curobo_config(root / "piper_dual.urdf")
+
+            class _LinearDualPiperBackend:
+                def __init__(self) -> None:
+                    self.base_y = {"left": 0.60, "right": 0.0}
+
+                def fk(self, joints):
+                    return {
+                        s: Pose(
+                            position=(
+                                0.30 + float(joints[s][0]),
+                                self.base_y[s] + float(joints[s][1]) - (0.2 if s == "left" else 0.2),
+                                0.15 + float(joints[s][2]) + 0.4,
+                            ),
+                            quaternion=(1.0, 0.0, 0.0, 0.0),
+                        )
+                        for s in ("left", "right")
+                    }
+
+                def solve_ik(self, seed_joints, targets, *, held_sides=()):
+                    out = {s: [float(v) for v in seed_joints[s]] for s in ("left", "right")}
+                    for s, p in targets.items():
+                        if s in held_sides:
+                            continue
+                        q0 = p.position[0] - 0.30
+                        if abs(q0) > math.radians(140.0):
+                            return MultiArmIKResult(success=False, reason="joint_limits", arm=s)
+                        out[s][0] = q0
+                    return MultiArmIKResult(success=True, joints=out)
+
+                def plan_multi(self, start_joints, targets, *, held_sides=()):
+                    ik = self.solve_ik(start_joints, targets, held_sides=held_sides)
+                    if not ik.success or ik.joints is None:
+                        return MultiArmPlanResult(success=False, reason=ik.reason, arm=ik.arm)
+                    goal = ik.joints
+                    traj = [
+                        {
+                            s: [float(a) + (float(b) - float(a)) * alpha for a, b in zip(start_joints[s], goal[s])]
+                            for s in ("left", "right")
+                        }
+                        for alpha in (0.5, 1.0)
+                    ]
+                    return MultiArmPlanResult(success=True, trajectory=traj, dt_s=0.005)
+
+                def close(self) -> None:
+                    pass
+
+            planner = CuRoboMotionPlanner(u_cfg, unified_backend_factory=lambda _c: _LinearDualPiperBackend())
+            rw_driver = PiperCanDriver(
+                can_cfg,
+                allow_motion=True,
+                reader_factory=lambda side, _ch: buses[side],
+                writer_factory=lambda side, _ch: buses[side],
+            )
+            hw_cfg = PiperHardwareConfig(arms=can_cfg, planner=u_cfg)
+            adapter = build_piper_hardware_adapter(
+                hw_cfg,
+                episode_id="ep_piper_wp",
+                task="piper_dual_test",
+                instruction="Move Piper left arm and grasp object.",
+                allow_motion=True,
+                driver=rw_driver,
+                planner=planner,
+            )
+            url, stop_http = _start_http_service(adapter, root / "service_artifacts")
+            try:
+                client = EnvironmentClient(url)
+                connected = client.connect()
+                episode = Episode(client, connected, root / "run", artifacts=ArtifactStore(root / "artifacts"))
+                tools = GripperTools(episode)
+
+                start_p = episode.state.arms["left"].control_pose.position
+                move_res = tools.move(
+                    targets=[{"arm": "left", "pose": [start_p[0] + 0.12, start_p[1], start_p[2], 0.0, 0.0, 0.0]}],
+                    max_steps=30,
+                )
+                self.assertTrue(move_res.success, move_res.to_dict())
+                self.assertEqual(move_res.extra["feedback"]["execution"], "wholepath")
+                self.assertTrue(move_res.extra["feedback"]["pose_reached"])
+                self.assertGreaterEqual(buses["left"].writes, 2)
+
+                # Closing left gripper onto simulated 28 mm object reports opening_stalled cleanly.
+                grip_res = tools.set_gripper(targets=[{"arm": "left", "gripper": "close"}], max_steps=20)
+                self.assertTrue(grip_res.success, grip_res.to_dict())
+                self.assertEqual(grip_res.extra["feedback"]["stop_reason"], "opening_stalled")
+                self.assertEqual(grip_res.extra["feedback"]["arms"]["left"]["opening_status"], "stalled")
+            finally:
+                stop_http()
 
 
 if __name__ == "__main__":

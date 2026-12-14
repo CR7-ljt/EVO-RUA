@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Upgrade `CuRoboMotionPlanner` to native multi-`tool_frames` unified multi-arm
+  planning, add the reusable `evoab robots build-curobo` URDF/YAML builder, and
+  add the **AgileX Piper** (`piper` `hardware`) embodiment:
+  - `CuRoboMotionPlanner` and `CuRoboConfig` (`evoab/embody/runtime/curobo_planner.py`)
+    now support a single unified multi-`tool_frames` cuRobo 2.0 solver pair
+    (top-level `robot_config_path` / `urdf_path` / `base_link`) solving all arms
+    jointly in one GPU pass with native inter-arm self-collision checking,
+    lockstep multi-arm trajectory subdivision, pinned held-arm cross-arm sphere
+    clearance verification, declarative `joint_limits` URDF intersections, and
+    `extra_spheres` tooling envelopes, while preserving backward compatibility
+    with independent per-arm `CuRoboArmConfig` setups.
+  - Added `evoab/embody/runtime/curobo_builder.py` and `evoab robots build-curobo`
+    (`evoab/apps/workbench/robots.py`): `compose_multi_arm_urdf` mounts 1..N
+    single-arm URDFs onto a shared `world_base_link` with calibrated SE(3)
+    transforms and joint-limit overrides; `compose_multi_arm_curobo_cfg`
+    composes unified multi-`tool_frames` cuRobo 2.0 configurations offline on
+    CPU; and `build_curobo_robot_yaml` wraps cuRobo 2.0's `RobotBuilder`
+    headlessly (without requiring `viser` GUI packages).
+  - Added `evoab/embody/piper/` (`piper` `hardware`) with zero hand-written
+    kinematics or capsule collision modules: packaged `piper_single.yml` and
+    unified 12-DoF `piper_dual.yml` templates (`+0.135 m` `link6` `+Z` grasp
+    offset and cable-safe joint limits), passive receive-only SocketCAN
+    (`0x2A1`–`0x2A8`) feedback for zero-transmit `--probe`, lazy `piper_sdk` /
+    `pyAgxArm` `wholepath` trajectory execution with gripper stall detection,
+    and decoupled RealSense RGB-D / OpenCV camera drivers.
+
 - Refine the `subtask-rl-detection` skill (`docs/agent_skills/subtask-rl-detection/SKILL.md`)
   and its `taskname_subtasks.json` handoff contract:
   - Keep the verified full-episode success requirement (`task_success = true`),

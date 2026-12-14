@@ -1,0 +1,302 @@
+# Generated from evoab/embody/piper/curobo_config.py link capsule geometry
+# (agilexrobotics/Piper_ros piper_description kinematic chain; grasp site +0.135 m Z from link6).
+# Compose dual-arm URDF mounts with `evoab robots build-curobo` or `compose_multi_arm_urdf`.
+robot_cfg:
+  kinematics:
+    format_version: 2.0
+    urdf_path: piper_dual.urdf
+    base_link: world_base_link
+    tool_frames: [left_link6, right_link6]
+    lock_joints: {left_joint7: 0.05, left_joint8: 0.05, right_joint7: 0.05, right_joint8: 0.05}
+    collision_link_names: [left_base_link, left_link1, left_link2, left_link3, left_link4,
+      left_link5, left_link6, left_gripper_base, left_link7, left_link8, right_base_link,
+      right_link1, right_link2, right_link3, right_link4, right_link5, right_link6,
+      right_gripper_base, right_link7, right_link8]
+    collision_spheres:
+      left_base_link:
+      - center: [-0.008, 0.0, 0.042]
+        radius: 0.038
+      - center: [-0.008, 0.0, 0.052]
+        radius: 0.038
+      left_link1:
+      - center: [0.0, 0.0, -0.009]
+        radius: 0.036
+      - center: [0.0, 0.0, 0.001]
+        radius: 0.036
+      left_link2:
+      - center: [0.0, -0.008, 0.0]
+        radius: 0.046
+      - center: [0.0275, -0.0087, 0.0]
+        radius: 0.046
+      - center: [0.055, -0.0094, 0.0]
+        radius: 0.046
+      - center: [0.0825, -0.0101, 0.0]
+        radius: 0.046
+      - center: [0.11, -0.0108, 0.0]
+        radius: 0.046
+      - center: [0.1375, -0.0115, 0.0]
+        radius: 0.046
+      - center: [0.165, -0.0122, 0.0]
+        radius: 0.046
+      - center: [0.1925, -0.0129, 0.0]
+        radius: 0.046
+      - center: [0.22, -0.0136, 0.0]
+        radius: 0.046
+      - center: [0.2475, -0.0143, 0.0]
+        radius: 0.046
+      - center: [0.275, -0.015, 0.0]
+        radius: 0.046
+      left_link3:
+      - center: [0.0, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.022333, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.044667, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.067, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.089333, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.111667, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.134, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.156333, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.178667, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.201, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.223333, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.245667, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.268, -0.002, 0.0]
+        radius: 0.035
+      left_link4:
+      - center: [0.005, -0.005, 0.0]
+        radius: 0.032
+      - center: [0.0192, -0.0144, 0.0]
+        radius: 0.032
+      - center: [0.0334, -0.0238, 0.0]
+        radius: 0.032
+      - center: [0.0476, -0.0332, 0.0]
+        radius: 0.032
+      - center: [0.0618, -0.0426, 0.0]
+        radius: 0.032
+      - center: [0.076, -0.052, 0.0]
+        radius: 0.032
+      left_link5:
+      - center: [0.0, -0.006, -0.008]
+        radius: 0.029
+      - center: [0.0, -0.006, 0.004]
+        radius: 0.029
+      left_link6:
+      - center: [0.0, 0.0, -0.006]
+        radius: 0.021
+      left_gripper_base:
+      - center: [-0.004, -0.045, 0.033]
+        radius: 0.03
+      - center: [-0.004, -0.027, 0.033]
+        radius: 0.03
+      - center: [-0.004, -0.009, 0.033]
+        radius: 0.03
+      - center: [-0.004, 0.009, 0.033]
+        radius: 0.03
+      - center: [-0.004, 0.027, 0.033]
+        radius: 0.03
+      - center: [-0.004, 0.045, 0.033]
+        radius: 0.03
+      left_link7:
+      - center: [0.0, -0.064, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.055333, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.046667, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.038, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.029333, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.020667, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.012, 0.013]
+        radius: 0.015
+      left_link8:
+      - center: [0.0, -0.064, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.055333, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.046667, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.038, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.029333, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.020667, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.012, 0.013]
+        radius: 0.015
+      right_base_link:
+      - center: [-0.008, 0.0, 0.042]
+        radius: 0.038
+      - center: [-0.008, 0.0, 0.052]
+        radius: 0.038
+      right_link1:
+      - center: [0.0, 0.0, -0.009]
+        radius: 0.036
+      - center: [0.0, 0.0, 0.001]
+        radius: 0.036
+      right_link2:
+      - center: [0.0, -0.008, 0.0]
+        radius: 0.046
+      - center: [0.0275, -0.0087, 0.0]
+        radius: 0.046
+      - center: [0.055, -0.0094, 0.0]
+        radius: 0.046
+      - center: [0.0825, -0.0101, 0.0]
+        radius: 0.046
+      - center: [0.11, -0.0108, 0.0]
+        radius: 0.046
+      - center: [0.1375, -0.0115, 0.0]
+        radius: 0.046
+      - center: [0.165, -0.0122, 0.0]
+        radius: 0.046
+      - center: [0.1925, -0.0129, 0.0]
+        radius: 0.046
+      - center: [0.22, -0.0136, 0.0]
+        radius: 0.046
+      - center: [0.2475, -0.0143, 0.0]
+        radius: 0.046
+      - center: [0.275, -0.015, 0.0]
+        radius: 0.046
+      right_link3:
+      - center: [0.0, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.022333, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.044667, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.067, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.089333, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.111667, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.134, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.156333, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.178667, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.201, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.223333, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.245667, -0.002, 0.0]
+        radius: 0.035
+      - center: [0.268, -0.002, 0.0]
+        radius: 0.035
+      right_link4:
+      - center: [0.005, -0.005, 0.0]
+        radius: 0.032
+      - center: [0.0192, -0.0144, 0.0]
+        radius: 0.032
+      - center: [0.0334, -0.0238, 0.0]
+        radius: 0.032
+      - center: [0.0476, -0.0332, 0.0]
+        radius: 0.032
+      - center: [0.0618, -0.0426, 0.0]
+        radius: 0.032
+      - center: [0.076, -0.052, 0.0]
+        radius: 0.032
+      right_link5:
+      - center: [0.0, -0.006, -0.008]
+        radius: 0.029
+      - center: [0.0, -0.006, 0.004]
+        radius: 0.029
+      right_link6:
+      - center: [0.0, 0.0, -0.006]
+        radius: 0.021
+      right_gripper_base:
+      - center: [-0.004, -0.045, 0.033]
+        radius: 0.03
+      - center: [-0.004, -0.027, 0.033]
+        radius: 0.03
+      - center: [-0.004, -0.009, 0.033]
+        radius: 0.03
+      - center: [-0.004, 0.009, 0.033]
+        radius: 0.03
+      - center: [-0.004, 0.027, 0.033]
+        radius: 0.03
+      - center: [-0.004, 0.045, 0.033]
+        radius: 0.03
+      right_link7:
+      - center: [0.0, -0.064, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.055333, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.046667, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.038, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.029333, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.020667, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.012, 0.013]
+        radius: 0.015
+      right_link8:
+      - center: [0.0, -0.064, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.055333, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.046667, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.038, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.029333, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.020667, 0.013]
+        radius: 0.015
+      - center: [0.0, -0.012, 0.013]
+        radius: 0.015
+    collision_sphere_buffer: 0.0
+    self_collision_buffer: {left_base_link: 0.0, left_link1: 0.0, left_link2: 0.0,
+      left_link3: 0.0, left_link4: 0.0, left_link5: 0.0, left_link6: 0.0, left_gripper_base: 0.0,
+      left_link7: 0.0, left_link8: 0.0, right_base_link: 0.0, right_link1: 0.0, right_link2: 0.0,
+      right_link3: 0.0, right_link4: 0.0, right_link5: 0.0, right_link6: 0.0, right_gripper_base: 0.0,
+      right_link7: 0.0, right_link8: 0.0}
+    self_collision_ignore:
+      left_base_link: [left_link1, left_link2, right_base_link]
+      left_link1: [left_base_link, left_link2, left_link3]
+      left_link2: [left_base_link, left_link1, left_link3, left_link4]
+      left_link3: [left_link1, left_link2, left_link4, left_link5]
+      left_link4: [left_link2, left_link3, left_link5, left_link6]
+      left_link5: [left_gripper_base, left_link3, left_link4, left_link6]
+      left_link6: [left_gripper_base, left_link4, left_link5, left_link7, left_link8]
+      left_gripper_base: [left_link5, left_link6, left_link7, left_link8]
+      left_link7: [left_gripper_base, left_link6, left_link8]
+      left_link8: [left_gripper_base, left_link6, left_link7]
+      right_base_link: [left_base_link, right_link1, right_link2]
+      right_link1: [right_base_link, right_link2, right_link3]
+      right_link2: [right_base_link, right_link1, right_link3, right_link4]
+      right_link3: [right_link1, right_link2, right_link4, right_link5]
+      right_link4: [right_link2, right_link3, right_link5, right_link6]
+      right_link5: [right_gripper_base, right_link3, right_link4, right_link6]
+      right_link6: [right_gripper_base, right_link4, right_link5, right_link7, right_link8]
+      right_gripper_base: [right_link5, right_link6, right_link7, right_link8]
+      right_link7: [right_gripper_base, right_link6, right_link8]
+      right_link8: [right_gripper_base, right_link6, right_link7]
+    cspace:
+      joint_names: [left_joint1, left_joint2, left_joint3, left_joint4, left_joint5,
+        left_joint6, right_joint1, right_joint2, right_joint3, right_joint4, right_joint5,
+        right_joint6]
+      default_joint_position: [0.0, 0.0, 0.0, 0.628319, 0.0, 0.0, 0.0, 0.0, 0.0, 0.628319,
+        0.0, 0.0]
+      cspace_distance_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+        1.0]
+      null_space_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+      max_acceleration: 6.0
+      max_jerk: 80.0
+  load_dynamics: false
