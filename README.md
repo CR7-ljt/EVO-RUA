@@ -16,10 +16,7 @@
 **EVO-RUA** runs a single frozen general-purpose reasoning model — **`GPT-6.3-Astra` (`gpt-6.3-astra`)** configured at **`medium` reasoning effort** — inside a unified **System 2 / System 1 / System 0** embodied agent harness. Without task-specific fine-tuning or task-scripted control loops, one agent perceives through calibrated multi-camera RGB-D views, localizes 3D geometry, coordinates bimanual manipulation and tool use, tracks moving targets, and verifies physical outcomes in closed loop before declaring completion.
 
 > [!IMPORTANT]
-> **Full Experimental Results, Embedded Video Replays & Per-Turn Tool / Latency Logs ([`result/`](result/))**  
-> All **40 RoboDojo evaluation episodes** driven by **`GPT-6.3-Astra` (`gpt-6.3-astra`, `reasoning_effort = medium`)** are published in the **[`result/`](result/)** directory (**`30 / 40` full `1.00` native score**, **`0.811` mean score**, `3,778` model turns, `4,417` robot tool calls):
-> - **Every `result/<task>.html` report is 100% self-contained with an embedded playable three-camera MP4 video**, turn-by-turn model `Result` / `Intent` reflections, **every model call's invoked tools (`locate`, `move`, `set_gripper`, `finish`) with JSON arguments & execution receipts**, and **per-turn / cumulative model inference vs. tool execution timing charts**.
-> - Download any `result/<task>.html` (or `git clone` this repository and open **[`result/index.html`](result/index.html)** locally in Chrome / Safari / Edge) to play the synchronized videos and inspect every tool call offline.
+> All 40 RoboDojo evaluation results using **`GPT-6.3-Astra` (`gpt-6.3-astra`, `reasoning_effort = medium`)** are stored in **[`result/`](result/)** (including per-turn tool calls, timing logs, and self-contained video replays).
 
 ---
 
