@@ -461,6 +461,47 @@ that state at the robot before starting a new episode. SDK topics do not give
 this adapter per-command acknowledgements or a confirmed stop. The adapter
 leaves native task success unknown until an evaluator is provided.
 
+### AgileX Piper hardware and unified cuRobo builder
+
+The [Piper hardware backend](../evoab/embody/piper/server.py) (`--robot piper --backend hardware`)
+drives single-arm or calibrated dual-arm AgileX Piper (PiPER / PiPER X) stations
+through the unified multi-`tool_frames` `CuRoboMotionPlanner` without any
+embodiment-specific kinematics or capsule code:
+
+- **Multi-arm URDF and cuRobo 2.0 YAML composition (`evoab robots build-curobo`):**
+  For table-mounted multi-arm stations assembled from independent single-arm URDFs,
+  declare each arm's calibrated mount transform (`mount_pose` or 4x4 `mount_matrix`)
+  and optional cable-safety `joint_limits` in a JSON compose spec, then generate a
+  single rooted URDF (`world_base_link`) and a unified multi-`tool_frames` cuRobo 2.0
+  YAML either offline from an existing single-arm template (`--single-arm-yaml`) or
+  headlessly on GPU via cuRobo's `RobotBuilder` mesh sphere fitter:
+
+  ```bash
+  evoab robots build-curobo \
+    --compose-spec mounts.json \
+    --single-arm-yaml evoab/embody/piper/curobo/piper_single.yml \
+    --output-urdf piper_dual.urdf \
+    --output piper_dual.yml
+  ```
+
+- **Unified `[planner]` configuration:** Point top-level `planner.robot_config_path`
+  and `planner.urdf_path` at the unified dual-arm YAML and URDF (or use the packaged
+  `evoab/embody/piper/curobo/piper_dual.yml`), with `arms.left` and `arms.right`
+  declaring `ee_link` (`left_link6`, `right_link6`), `joint_names`, and
+  `tool_pose_offset` (`+0.135 m` along `link6` `+Z` to the fingertip midpoint), plus
+  optional `joint_limits` (such as `J6` within `±85°` for wrist-camera cabling) and
+  `extra_spheres` for mounted wrist cameras. One shared cuRobo solver pair plans all
+  12 joints and checks inter-arm self-collision in a single GPU pass.
+- **SocketCAN feedback and `--probe` / `--enable-motion`:** `--probe` opens only
+  passive Linux SocketCAN (`socket.PF_CAN`) filters on frames `0x2A1`–`0x2A8`,
+  transmitting zero CAN frames and leaving controller modes untouched. Supervised
+  `--enable-motion` streams validated `wholepath` joint trajectories through
+  `piper_sdk` or `pyAgxArm` and latches position hold (`hold_or_stop`) on faults.
+
+```bash
+python -m evoab.embody.piper.server --hardware-config piper.toml --probe
+```
+
 ## Motion tool
 
 `move(targets=None, max_steps=None, tolerance=None)` uses one caller-controlled

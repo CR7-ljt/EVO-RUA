@@ -693,12 +693,14 @@ class UniformRobotRuntimeTests(unittest.TestCase):
     def test_backend_registry_and_hardware_integration_specs(self):
         self.assertIn("openarm", ROBOT_BACKENDS)
         self.assertIn("openarm_gazebo", ROBOT_BACKENDS)
+        self.assertIn("piper", ROBOT_BACKENDS)
         self.assertIn("r1_lite", ROBOT_BACKENDS)
         self.assertIn("r1_lite_mujoco", ROBOT_BACKENDS)
         self.assertTrue(robot_backend("openarm", "hardware").physical)
+        self.assertTrue(robot_backend("piper", "hardware").physical)
         self.assertFalse(robot_backend("openarm", "gazebo").physical)
 
-        for name in ("openarm", "r1_lite"):
+        for name in ("openarm", "piper", "r1_lite"):
             spec = load_integration(name).get_integration_spec()
             self.assertFalse(spec.allow_automatic_retry)
             bad_args = SimpleNamespace(
