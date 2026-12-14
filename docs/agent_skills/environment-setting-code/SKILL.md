@@ -62,22 +62,28 @@ numeric robot joint angles and gripper opening, plus its `scene_id`.
 For a sample used to reset to a stage boundary, set `reset_ref` to the path
 of a lightweight state snapshot file (JSON or NPZ) relative to the setting
 JSON directory. The snapshot records the relevant rigid-body 7D world poses,
-both arms' joint angles, and target gripper openings; restore mid-grasp
-boundaries by placing the object at its relative grasp pose, closing the
-gripper, and settling a few physics steps until contact stabilizes. Keep
-sampling and state restoration uniform across tasks—do not write
-dynamic-scene-specific snapshot scripts (such as conveyor belt velocity or
-phase replay), because reactive closed-loop local policies are expected to
-adapt to slow target motion. Reuse a terminal sample as the next stage's start
-when it meets that stage's entry condition in the same scene and its boundary
-state can be restored. Check sample counts for each scene and stage; report
-any shortfall and its main rejection reasons, and mark the setting `draft`.
+both arms' joint angles, commanded and measured actual gripper openings, and
+(when holding an object) the target object's pose relative to the active
+grasp frame (`target_rel_to_ee`). To restore a mid-grasp boundary without
+dropping suspended objects under gravity, initialize the gripper directly near
+its measured holding opening (for example `actual_opening + 0.01`, never wide
+open `1.0`), place the object at `target_rel_to_ee` with zero velocity, and
+run a few closed-gripper settle steps until contact stabilizes. Keep sampling
+and state restoration uniform across tasks—do not write dynamic-scene-specific
+snapshot scripts (such as conveyor belt velocity or phase replay), because
+reactive closed-loop local policies are expected to adapt to slow target
+motion. Reuse a terminal sample as the next stage's start when it meets that
+stage's entry condition in the same scene and its boundary state can be
+restored. Check sample counts for each scene and stage; report any shortfall
+and its main rejection reasons, and mark the setting `draft`.
 
 ## Prepare the training adapter
 
 Write `taskname_subname_adapter.py` beside the setting and record its relative
-path in `training.adapter`. Implement `make_environment(setting)` following
-the [RoboDojo training binding](../../benchmarks.md#robodojo-training) with
+path in `training.adapter`. Start from the verified reference template
+[robodojo_grasp_adapter_template.py](assets/robodojo_grasp_adapter_template.py)
+and implement `make_environment(setting)` following the
+[RoboDojo training binding](../../benchmarks.md#robodojo-training) with
 train–deploy consistent interfaces so trained weights can be invoked directly
 by the online agent:
 
@@ -91,6 +97,13 @@ by the online agent:
   `float32` `Box` `[dx, dy, dz, droll, dpitch, dyaw, gripper_target]` mapped
   through the underlying IK/cuRobo controller, matching EvoAB's `PoseCommand`
   contract.
+- **RoboDojo runtime hygiene**: Resolve the simulator root via `native_root` or
+  `ROBODOJO_NATIVE_ROOT` (never hardcode machine paths), clear task-level
+  `end_flag` / `take_action_cnt` around subtask `take_action()` steps so
+  full-task termination rules do not silently halt subtask rollouts on custom
+  layouts, keep `MetaControl` / articulation raw gripper joint meters separate
+  from `take_action()` normalized `[0, 1]` fractions, and flush `env.render()`
+  before capturing verification RGB frames after teleportation.
 - Implement `restore(scene, sample, snapshot, seed)`, `step(action)`,
   `signals(stage)`, and `close()`, and verify every start and terminal sample
   with the same predicates the trainer will use.
