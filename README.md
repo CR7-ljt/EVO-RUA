@@ -20,7 +20,7 @@
 
 ---
 
-## RoboDojo Bimanual Showcase (`GPT-6.3-Astra` · `medium` Reasoning Effort)
+## RoboDojo Bimanual Showcase
 
 Every replay below is generated end-to-end by the same agent configuration and evaluated by RoboDojo's official native task scorer (**`1.0 / 1.0`** on all ten showcase tasks; the agent never sees the evaluator's verdict during an episode).
 
