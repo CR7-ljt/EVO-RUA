@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "piper-follower-sdk"
+version = "0.1.0"
+description = "Standalone Python SDK for AgileX Piper follower-arm control (SocketCAN + safety guard + FK/IK) and multi-view RGB-D vision (RealSense + Orbbec DaBai DC1 + UVC)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+hardware = [
+    "opencv-python>=4.8",
+    "piper_sdk>=0.6.0",
+    "python-can>=4.2.0",
+    "pyrealsense2>=2.55.0",
+]
+
+[project.scripts]
+piper-follower = "piper_follower.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["piper_follower*"]
+
+[tool.setuptools.package-data]
+piper_follower = ["_native/*.so"]
