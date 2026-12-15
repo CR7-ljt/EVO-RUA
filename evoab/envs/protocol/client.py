@@ -149,9 +149,6 @@ class EnvironmentClient:
     def measure_state(self) -> StateMeasurement:
         return StateMeasurement.model_validate(self._get("state"))
 
-    def sampled_images(self, start: int) -> list[dict]:
-        return self._get(f"samples?start={start}")["samples"]
-
     def artifact_bytes(self, artifact_id: str) -> bytes:
         return self._request("GET", "artifacts/" + quote(artifact_id, safe=""))
 

@@ -20,7 +20,6 @@ from evoab.envs.protocol.contracts import (
     PoseCommand,
     RequestRejected,
 )
-from evoab.envs.protocol.snapshots import image_recording_stride
 
 ARMS = ("left", "right")
 RGB_CAMERAS = ("scene", "left_wrist", "right_wrist")
@@ -83,7 +82,6 @@ def robot_description(
         max_episode_steps=max_steps,
         metadata={
             "physical_hardware": physical_hardware,
-            "image_recording_stride": image_recording_stride(1 / period_s),
             "normalized_opening_tolerance": 0.05,
             "finish_statuses": ["success", "failure", "give_up"],
             "motion_parameters": {

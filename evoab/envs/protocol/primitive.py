@@ -34,10 +34,8 @@ class PrimitiveExecutor:
     belongs to the tool layer, which can issue several primitive steps.
     """
 
-    def __init__(self, backend: EnvironmentBackend,
-                 on_step: Callable[[EnvironmentState], None] | None = None) -> None:
+    def __init__(self, backend: EnvironmentBackend) -> None:
         self.backend = backend
-        self.on_step = on_step
 
     def step(self, command: ActionCommand) -> dict:
         """Execute exactly one pose, joint, native or whole-path command."""
@@ -59,8 +57,6 @@ class PrimitiveExecutor:
             receipt = step_path(command)
         else:  # pragma: no cover - the discriminated contract prevents this.
             raise TypeError(f"Unsupported control command: {type(command).__name__}")
-        if receipt.accepted and self.on_step is not None:
-            self.on_step(receipt.state)
         return {
             "accepted": receipt.accepted,
             "state": receipt.state.model_dump(mode="json"),

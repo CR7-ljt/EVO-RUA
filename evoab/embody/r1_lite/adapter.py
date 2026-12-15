@@ -32,7 +32,7 @@ from evoab.envs.protocol.contracts import (
     Pose,
     PosePathFailure,
 )
-from evoab.envs.protocol.snapshots import CameraFrame, image_recording_stride, sniff_image_media_type
+from evoab.envs.protocol.snapshots import CameraFrame, sniff_image_media_type
 
 from .interface import ARMS, CONTROL_PERIOD_S, MAX_STEP_M, MAX_STEP_RAD, RGB_CAMERAS, arm_joints
 from .kinematics import KinematicsConfig, PosePathIK, load_hardware_kinematics
@@ -172,7 +172,6 @@ class R1LiteMotionDriver:
                 "orientation_tolerance_rad": 0.1,
             },
             metadata={
-                "image_recording_stride": image_recording_stride(freq),
                 "normalized_opening_tolerance": 0.05,
                 "finish_statuses": ["success", "failure", "give_up"],
                 "robot_prompt": (

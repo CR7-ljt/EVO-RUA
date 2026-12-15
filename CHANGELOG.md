@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Remove the remaining episode replay frame-sampling pipeline and stale
+  replay/Studio guide documentation:
+  - Removed `image_recording_stride`, `sampled_image_index`, `GET /samples`,
+    `EnvironmentClient.sampled_images`, `SnapshotStore.sampled_images`,
+    `set_image_recording_callback`, `Episode._sync_samples`, and the
+    `ObservationSampled` (`observation_sampled`) trajectory event across
+    `evoab/envs/`, `evoab/embody/`, and `evoab/records/`.
+  - Removed stale `evoab studio` / `evoab replay` and simulation replay-stride
+    sections from `docs/guide.md`, `docs/architecture.md`, and
+    `docs/benchmarks.md`.
+
 - Upgrade `CuRoboMotionPlanner` to native multi-`tool_frames` unified multi-arm
   planning, add the reusable `evoab robots build-curobo` URDF/YAML builder, and
   add the **AgileX Piper** (`piper` `hardware`) embodiment:

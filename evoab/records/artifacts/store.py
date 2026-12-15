@@ -34,7 +34,6 @@ class ArtifactStore:
         self._bytes: OrderedDict[str, bytes] = OrderedDict()
         self._memory_bytes = 0
         self._metadata: dict[str, dict[str, Any]] = {}
-        self.retain_images = True
         self._temporary: TemporaryDirectory | None = None
 
     def put_bytes(self, data: bytes, media_type: str = "application/octet-stream", *, retain: bool | None = None) -> dict:
@@ -42,7 +41,7 @@ class ArtifactStore:
         digest = hashlib.sha256(data).hexdigest()
         artifact_id = hashlib.sha256(media_type.encode() + b"\0" + data).hexdigest()
         if retain is None:
-            retain = self.retain_images or not media_type.startswith("image/")
+            retain = True
         temporary = self.root is not None and not retain
         with self._lock:
             existing = self._metadata.get(artifact_id)

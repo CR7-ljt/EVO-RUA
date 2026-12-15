@@ -212,7 +212,6 @@ class R1Lite:
         self.ended = False
         self.outcome: dict | None = None
         self.renderer: mujoco.Renderer | None = None
-        self._image_callback: Callable[[EnvironmentState], None] | None = None
         if self.tabletop:
             for side, arm in self.arms.items():
                 self.data.qpos[arm.qpos] = self.data.ctrl[arm.drives] = HOME[side]
@@ -224,9 +223,6 @@ class R1Lite:
                 self.step_path = self._step_path
             if callable(getattr(self.planner, "check_joint_pose_path", None)):
                 self.check_pose_path = self._check_pose_path_planner
-
-    def set_image_recording_callback(self, callback: Callable[[EnvironmentState], None] | None) -> None:
-        self._image_callback = callback
 
     def describe(self, max_steps):
         description = robot_description(
@@ -271,7 +267,7 @@ class R1Lite:
     def validate_commands(self, commands: list[ActionCommand], mode: str) -> None:
         validate_pose_commands(commands, mode)
 
-    def _advance_control_step(self, *, record_sample: bool = False) -> EnvironmentState:
+    def _advance_control_step(self) -> EnvironmentState:
         for _ in range(SUBSTEPS):
             for arm in self.arms.values():
                 self.data.qfrc_applied[arm.dofs] = self.data.qfrc_bias[arm.dofs]
@@ -281,10 +277,7 @@ class R1Lite:
         if self.tabletop:
             self.stack_steps = self.stack_steps + 1 if self._is_stack() else 0
         self.ended = self.steps >= self.max_steps
-        state = self.read_state()
-        if record_sample and self._image_callback is not None:
-            self._image_callback(state)
-        return state
+        return self.read_state()
 
     def step_pose(self, command: PoseCommand) -> StepReceipt:
         if self.ended:
@@ -364,7 +357,7 @@ class R1Lite:
             for _ in range(budget):
                 if self.ended:
                     break
-                latest = self._advance_control_step(record_sample=True)
+                latest = self._advance_control_step()
                 steps_run += 1
                 if not changing:
                     continue
@@ -418,7 +411,7 @@ class R1Lite:
                 arm = self.arms[side]
                 self.data.ctrl[arm.drives] = np.clip(wp[side], arm.limits[:, 0], arm.limits[:, 1])
                 self.data.ctrl[arm.finger_drives] = prior_grippers[side] * FINGER_TRAVEL
-            latest = self._advance_control_step(record_sample=True)
+            latest = self._advance_control_step()
             steps_run += 1
 
         # Allow up to 3 PD settle steps at the terminal waypoint before actuating grippers.
@@ -430,13 +423,13 @@ class R1Lite:
                 for side, target in moving_targets.items()
             ):
                 break
-            latest = self._advance_control_step(record_sample=True)
+            latest = self._advance_control_step()
             steps_run += 1
 
         if not self.ended and any(abs(grippers[side] - prior_grippers[side]) > 1e-6 for side in ARMS):
             for side in ARMS:
                 self.data.ctrl[self.arms[side].finger_drives] = grippers[side] * FINGER_TRAVEL
-            latest = self._advance_control_step(record_sample=True)
+            latest = self._advance_control_step()
             steps_run += 1
 
         return StepReceipt(
