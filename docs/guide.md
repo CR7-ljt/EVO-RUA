@@ -34,25 +34,92 @@ restart Docker). Allow about 60 GiB of disk for the benchmark images.
 **Networks.** If proxy variables break HTTPS to PyPI, install without them
 (`env -u https_proxy -u http_proxy …`); in mainland China set
 `UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple`, which
-`evoab images pull` also forwards into image builds.
+`evoab images pull` also forwards into image builds. Start Studio with
+`env -u all_proxy -u ALL_PROXY` when `all_proxy` is a SOCKS proxy.
 
 **Coding agents installing EvoAB** check `nvidia-smi` and free disk, install as
-above, set up Docker GPU access asking before every `sudo`, and run
-`evoab benchmarks check` and `evoab doctor`. They never ask for, type or store
-API keys in source files.
+above, set up Docker GPU access asking before every `sudo`, start Studio in tmux,
+run `evoab benchmarks check` and hand over the Studio URL. They never ask for,
+type or store API keys: the user enters them in Studio.
 
 ## Models
 
-The built-in agent connects directly to any OpenAI-compatible Chat Completions
-endpoint via command-line flags or environment variables (`EVOAB_BASE_URL` /
-`OPENAI_BASE_URL`, `EVOAB_MODEL` / `OPENAI_MODEL`, and `EVOAB_API_KEY` /
-`OPENAI_API_KEY`):
+The built-in agent calls models through **presets**: a provider (base URL,
+protocol, key) plus a model ID with its limits and reasoning effort. Presets and
+recorded usage live in `~/.config/evoab/agent/` (keys mode 600), managed in
+Studio (设置 → 模型) or with the CLI, which reads keys only from an environment
+variable or standard input:
 
 ```bash
-export EVOAB_BASE_URL="https://host/v1"
-export EVOAB_API_KEY="..."
-evoab run --benchmark calvin --task open_drawer --model MODEL_ID --reasoning-effort medium
+evoab models add-provider "My API" --base-url https://host/v1 --key-env MY_API_KEY
+evoab models add-preset my-model --provider my_api --model MODEL_ID --effort medium
+evoab models list
+evoab usage
 ```
+
+Every method runs on EvoAB's built-in agent; `--model` picks the preset.
+
+## Studio
+
+```bash
+tmux new-session -d -s evoab-studio "evoab studio --port 8770"
+```
+
+Open `http://<host>:8770`. The sidebar header shows the commit Studio runs and
+turns amber when that build has local changes or was updated while the page was
+open. Under **新运行**, choose a deployed benchmark, scene, method (`tools`,
+`code`, `action`) and model preset with reasoning effort from the capsule
+pickers, then enter any task instruction (or click **填入默认指令** to load the
+scene's native reference task). Starting the run launches its Docker container
+on the Studio host; custom instructions override the scene's default task via
+`--instruction` and automatically attach the shared VLM verifier
+(`--verifier-model` using the selected model preset unless `EVOAB_VERIFIER_URL`
+or `EVOAB_VERIFIER_MODEL` is set) so custom-instruction runs receive a visual
+`success` / `failure` / `insufficient_evidence` verdict instead of relying on
+the fixed native detector.
+If no benchmarks are ready yet, deploy or import one under **评测集** in the
+sidebar footer. For robot simulation or hardware, choose **连接外部机器人服务…**
+from the benchmark picker, select the backend, enter its service URL and choose
+**只读检测并连接**. Review the active episode ID and cameras before launching.
+Studio reserves the service-generated episode instance ID until the run exits.
+Launchers sharing the same Studio configuration reject a duplicate with HTTP 409
+across all addresses of that service. Independent services can reuse a run ID.
+Studio trusts its callers to choose services reachable from the Studio host.
+Use its default loopback binding and an authenticated tunnel for remote operators.
+Studio's stop action interrupts the local run process. Use the robot's hardware
+controls to stop physical motion and confirm it has stopped.
+Studio and `evoab runs list` read runs throughout the configured runs root,
+including sessions inside experiment folders. Filter the sidebar run list by
+instruction, task, run ID, or relative directory. The CLI accepts that directory
+as a run reference even when several experiments use the same run folder name.
+Selecting a run opens the center scene stage (user task instruction banner,
+synchronized multi-camera live/replay viewport with physical end-effector
+telemetry, and outcome card, plus **同场景重跑** to relaunch in the same scene)
+paired with a full-height right execution inspector that projects `action`,
+`tools` and `code` traces into a continuous semantic step rail (with key-step
+filtering, per-step frame-sync chips, clickable VLM verification evidence
+frames, and a collapsible **详情** drawer unfolding above the timeline for
+token, verifier and environment telemetry). Clicking any step jumps the camera
+stage to that frame; in the viewport header, switch between the frame timeline
+and any recorded MP4/WebM track. Runs with only a recording open directly in video mode.
+Studio plays MP4 or WebM files in the run directory or its `videos/` folder.
+Open Studio on loopback or through an authenticated SSH tunnel to list and play
+recordings. For runs with camera frames, the first playback creates a seekable
+MP4. The generated movies share a 1 GiB limit under
+`.studio/video-cache/`. If it fills, stop Studio and clear the generated files
+there to make room. Studio discovers runs and aliases inside the configured runs
+root. To open a separate archive, select it explicitly with `evoab replay PATH`.
+An archive with only an MP4 or WebM is playable and has an unverified outcome.
+Studio requires the local operator connection for original camera images and raw
+run files, including originals in its replay monitor. Viewers with access to
+Studio can read run summaries, structured traces and resized replay previews
+from the selected runs root and its discovered subdirectories.
+Runs without recorded footage show an empty state.
+The sidebar footer links to **模型** (provider and preset management), **评测集**
+(Docker deployment, offline image import and uninstall) and **用量** (30-day
+model usage overview). Every Studio action is also a command
+(`evoab runs launch [--instruction TEXT]`, `evoab runs list|trace|stop`,
+`evoab benchmarks list|tasks`, add `--json`); the HTTP API is at `/openapi.json`.
 
 ## Run from the command line
 
@@ -69,7 +136,12 @@ Unset `EVOAB_ENV_URL` to select Docker when your shell provides a prepared episo
 An explicit `--env-url` selects a prepared benchmark episode.
 
 ```bash
-evoab run --benchmark calvin --task open_drawer --model MODEL_ID
+evoab run --benchmark calvin --task open_drawer \
+  --recipe tools --model my-model --monitor
+
+# the same method, RGB only, acting through tools and action chunks
+evoab run --benchmark calvin --task open_drawer --recipe tools --model my-model \
+  --set inputs.depth=false --set 'roles.main.act=[tools,action]'
 ```
 
 | Flag | Selects |
@@ -90,24 +162,32 @@ decides success and the agent never sees the verdict.
 
 ## Connect a robot
 
-Use one operator host and user per prepared robot service for the duration of an
-episode. On hardware, each run claims its prepared episode instance for one
-episode. If the client exits before remote finalization, confirm the physical
-robot is stopped and prepare a fresh service instance before running another
-episode.
+Studio accepts robot probes and launches from a local operator. Use the loopback
+Studio URL, or an authenticated SSH tunnel terminating on the Studio host.
+Set `EVOAB_STUDIO_ROBOT_URLS` to the comma-separated base URLs of prepared
+services before starting Studio. The defaults are `http://127.0.0.1:18790`
+and `http://127.0.0.1:18791`. The CLI and SDK use the URL selected by the
+operator directly. A Studio worker reserves its episode for the local OS user across Studio configurations.
+Use one operator host and user per prepared robot service for the duration of an episode.
+Other hosts and direct SDK clients do not share the Studio reservation.
+On hardware, each released worker claims its prepared episode instance for one
+run. If it exits before remote finalization, confirm the physical robot is
+stopped and prepare a fresh service instance before running another episode.
+After loss or replacement of the coordinator's claim storage, treat any
+still-active hardware service as previously claimed and prepare a fresh instance.
 
 List targets with `evoab robots list`. Start the selected backend on the robot or simulation host.
 Set `ENV_URL` to its episode service address as reachable from the harness.
 Inspect the identity and cameras before starting the agent. A prepared service hosts one episode.
 The probe returns an `episode_instance_id` specific to that service instance.
-Pass `--episode-instance-id` to pin it in a CLI run or set
-`SessionConfig.episode_instance_id` in the SDK. A replacement service
+Studio pins it automatically. Pass `--episode-instance-id` to pin it in a CLI
+run or set `SessionConfig.episode_instance_id` in the SDK. A replacement service
 requires a fresh probe, even when it uses the same address and run ID.
 
 ```bash
 evoab robots probe --robot "$ROBOT" --backend "$BACKEND" --env-url "$ENV_URL"
 evoab run --robot "$ROBOT" --backend "$BACKEND" --env-url "$ENV_URL" \
-  --instruction "$INSTRUCTION" --model "$MODEL"
+  --instruction "$INSTRUCTION" --recipe "$RECIPE" --model "$MODEL"
 ```
 
 The SDK accepts `SessionConfig(robot=robot, backend=backend, env_url=url, instruction=instruction)`.
@@ -132,7 +212,8 @@ MUJOCO_GL=egl python -m evoab.embody.zerith_h1.mujoco_sim \
   --output-dir ./runs/h1-01 --port 18792 --depth
 ```
 
-Connect using `--robot zerith_h1 --backend mujoco --env-url http://127.0.0.1:18792`. An arm move uses
+Connect using `--robot zerith_h1 --backend mujoco --env-url http://127.0.0.1:18792`
+(add that URL to `EVOAB_STUDIO_ROBOT_URLS` when using Studio). An arm move uses
 the existing world-frame `targets`. To turn or drive, pass e.g.
 `{"base":{"turn_rad":0.2,"forward_m":0.08}}` to `move`; positive turns are
 counterclockwise and travel follows the new heading. Each call accepts up to

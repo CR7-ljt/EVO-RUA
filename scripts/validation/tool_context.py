@@ -1,4 +1,4 @@
-"""Verify the tool-turn window, retries, and maintained state at the HTTP boundary."""
+"""Verify the tool-turn window at the HTTP boundary and through episode replay."""
 from __future__ import annotations
 
 import asyncio
@@ -615,7 +615,7 @@ class ToolContextTests(unittest.TestCase):
             self.assertEqual(final_slot["robot_state"]["now_pose"]["state_version"], 2)
             self.assertEqual(final_slot["located_objects"]["object a"]["position_m"], [-0.01, -0.01, 0.5])
 
-    def test_wire_retry_multi_tool_and_images(self):
+    def test_wire_retry_multi_tool_images_and_replay(self):
         capture = ("capture_scene", {})
         replies = iter((
             tool_response(("first", MOVE)),
@@ -761,6 +761,7 @@ class ToolContextTests(unittest.TestCase):
                 "robot_resources": [{"name": "robot_manual"}],
                 "layout_sha256": "deadbeef",
                 "physics_per_tick": 10,
+                "image_recording_stride": 10,
                 "workspace_bounds": [[-1.0, -0.8, 0.5], [1.0, 0.8, 1.3]],
                 "gripper_opening_models": {
                     "left": {"min_opening_m": 0.00081, "max_opening_m": 0.08881, "command_offset_m": -0.019},
@@ -772,7 +773,7 @@ class ToolContextTests(unittest.TestCase):
         self.assertEqual(env_json["grasp_site_description"], "shared grasp desc")
         self.assertNotIn("grasp_site_description", env_json["arms"][0])
         self.assertEqual(env_json["arms"][0]["gripper_opening_range_m"], [0.00081, 0.08881])
-        for stripped in ("artifacts", "robot_resources", "layout_sha256", "physics_per_tick", "max_episode_steps"):
+        for stripped in ("artifacts", "robot_resources", "layout_sha256", "physics_per_tick", "image_recording_stride", "max_episode_steps"):
             self.assertNotIn(stripped, env_json)
 
         fb = feedback_for_model({

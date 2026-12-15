@@ -13,6 +13,25 @@ the [guide](guide.md#run-from-the-command-line); adding a new environment is in
 | `calvin` | CALVIN Panda | Public | Motion, policy (StarVLA) | One task per episode |
 | `NAME` (custom) | Your Gym-style benchmark | Your image | Motion | See [custom benchmarks](#custom-benchmarks) |
 
+## Simulation image recording
+
+Direct and Hybrid archive one camera group at step zero and then about every
+400 ms of simulation time. The environment service rounds 400 ms to a whole
+number of native steps and uses that stride throughout the episode.
+
+CALVIN uses a stride of 12 steps and the LIBERO family uses 8. Custom
+benchmarks set their stride through `control_hz`.
+
+The environment artifact store saves one PNG per available camera in `images/`
+and snapshot manifests in `artifacts/` under the environment's output directory
+(`environment/images/` and `environment/artifacts/` inside a managed run
+directory). The manifests identify the archived groups by `sampled_step` and
+`captured_at`. Fresh camera observations for policy inference and tools use
+temporary storage. An explicit `capture_observation` call keeps the published
+frames it references in the agent's run archive so roles can retrieve that
+observation by ID. Rebuild and restart existing environment services to use
+this policy.
+
 ## Benchmark images
 
 Benchmark simulators run in Docker, one image per benchmark (every LIBERO suite
@@ -42,16 +61,17 @@ EvoAB's dependencies change, and otherwise reuses the image. LIBERO, LIBERO-PRO
 and CALVIN use AllenAI's published images
 ([vla-evaluation-harness](https://github.com/allenai/vla-evaluation-harness)).
 
-Benchmark containers need the NVIDIA Container Toolkit:
+Benchmark containers need the NVIDIA Container Toolkit. Studio: 设置 → 评测集 →
+部署, or:
 
 ```bash
-evoab benchmarks check                       # Docker, GPU containers, disk
+evoab benchmarks check                       # Docker, GPU containers, disk, model presets
 evoab images pull libero
 evoab benchmarks tasks libero --suite libero_spatial
 evoab run --benchmark libero --task libero_spatial/TASK …   # starts the container, runs, stops it
 ```
 
-Image builds (`evoab images pull` and the SDK) share one build-network
+Image builds (`evoab images pull`, Studio, and the SDK) share one build-network
 resolver: reachable unauthenticated HTTP(S) host proxies are verified per protocol
 and forwarded automatically, stale or unreachable proxies are ignored, and
 package/model mirrors (Tsinghua and `hf-mirror.com`) are injected automatically
@@ -60,7 +80,7 @@ set `EVOAB_CONTAINER_BUILD_PROXY=0` to disable host proxy forwarding. Setting
 `EVOAB_CONTAINER_BUILD_PROXY=1` forwards the full host proxy URLs as
 `docker build --build-arg` values, including any embedded credentials (visible
 in the host process list and potentially in image metadata). An image archive made with `docker save` can be imported instead of pulling
-(`evoab images pull BENCHMARK --archive FILE`). `evoab images rm` removes a Docker deployment. `--wheel`
+(`evoab images pull BENCHMARK --archive FILE`, or Studio). `evoab images rm` removes a Docker deployment. `--wheel`
 bakes a matching `evoab-runtime` release into the image instead of mounting the
 running package, for pinned, reproducible evaluation images.
 
@@ -112,7 +132,7 @@ BDDL problem, including language variants.
 
 ## CALVIN
 
-Public image with the pinned `calvin` and `calvin_env` revisions; runs
+Public image with the pinned `calvin` and `calvin_env` revisions; Studio runs
 scene D with the native scene reset and 360 steps, one task per episode.
 
 For controlled comparisons, start the same prepared CALVIN environment with

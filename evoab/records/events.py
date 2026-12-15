@@ -31,6 +31,14 @@ class SessionOpened(Event):
     instruction: str = ""
 
 
+@dataclass(kw_only=True)
+class ObservationSampled(Event):
+    native_step: int
+    captured_at: float
+    snapshot_ref: str
+    image_paths: dict[str, str]
+
+
 @dataclass
 class SessionClosed(Event):
     task_success: bool | None = None
@@ -123,6 +131,7 @@ def event_to_record(event: Event) -> dict[str, Any]:
     record["type"] = {
         AgentRunStarted: "SessionStart",
         AgentRunFinished: "SessionEnd",
+        ObservationSampled: "observation_sampled",
         NativeOutcome: "native_outcome",
         RunSummary: "run_summary",
     }.get(type(event), type(event).__name__)
@@ -205,7 +214,7 @@ class EventLog:
         assert self._file is not None
         record = event_to_record(event)
         if isinstance(event, ToolResult) and event.images:
-            if self._artifacts is not None:
+            if self._artifacts is not None and self._artifacts.retain_images:
                 for image, item in zip(event.images, record["images"]):
                     ref = self._artifacts.put_bytes(image.data, image.mime_type)
                     item["artifact_id"] = ref["artifact_id"]

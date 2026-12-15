@@ -164,17 +164,23 @@ class EnvironmentService:
         self._closed = False
         self._last_published_step = -1
         self._last_action_snapshot_step = 0
-        self._action_snapshot_interval = metadata.get(
-            "action_snapshot_interval_steps",
-            self._info.environment.observation_interval_steps,
-        )
+        self._image_stride = metadata.get("image_recording_stride")
+        self._action_snapshot_interval = metadata.get("action_snapshot_interval_steps", 1)
         if type(self._action_snapshot_interval) is not int or self._action_snapshot_interval < 1:
             raise ValueError("Action snapshot interval must be a positive native step count")
+        if self._image_stride is not None and (type(self._image_stride) is not int or self._image_stride < 1):
+            raise ValueError("Image recording stride must be a positive native step count")
+        if self._image_stride and artifacts.root is not None:
+            self._info.capabilities.append("sampled_image_index")
+        self._next_image_step = 0
+        self._last_sampled_step = -1
         self._current_state_version = 0
         self._publication_error: str | None = None
         self._capture_cameras = getattr(backend, "capture_cameras", None)
         self._snapshot_publisher = _SnapshotPublisher(on_error=self._set_publication_error)
-        self.primitive = PrimitiveExecutor(backend)
+        self.primitive = PrimitiveExecutor(backend, on_step=self._on_step)
+        if self._image_stride is not None and hasattr(backend, "set_image_recording_callback"):
+            backend.set_image_recording_callback(self._record_native_sample)
 
     def _set_publication_error(self, message: str | None) -> None:
         with self._state_lock:
@@ -183,7 +189,7 @@ class EnvironmentService:
     def initialize(self) -> dict:
         """Publish the state prepared by the host; connecting clients never reset it."""
         with self._motion_lock:
-            initial = self._capture(record=True)
+            initial = self._capture(record=True, sample=True)
             self._last_action_snapshot_step = self._last_published_step
             return initial
 
@@ -430,12 +436,24 @@ class EnvironmentService:
 
     def _schedule_step_snapshot(self, after) -> str | None:
         """Queue step observation publication off the /steps request path."""
-        if not self._info.environment.cameras:
-            return None
-        if not (self._action_snapshot_interval == 1 or after.ended
-                or after.native_steps - self._last_action_snapshot_step >= self._action_snapshot_interval):
-            return None
-        self._last_action_snapshot_step = after.native_steps
+        has_cameras = bool(self._info.environment.cameras)
+        sampled_step: int | None = None
+        if self._image_stride is not None:
+            if not has_cameras:
+                return None
+            step = after.native_steps
+            due = step >= self._next_image_step or (after.ended and step > self._last_sampled_step)
+            if not due:
+                return None
+            sampled_step = step
+            self._next_image_step = (step // self._image_stride + 1) * self._image_stride
+            self._last_sampled_step = step
+            self._last_action_snapshot_step = step
+        else:
+            if not (self._action_snapshot_interval == 1 or after.ended
+                    or after.native_steps - self._last_action_snapshot_step >= self._action_snapshot_interval):
+                return None
+            self._last_action_snapshot_step = after.native_steps
         self._last_published_step = after.native_steps
 
         if self._capture_cameras is not None:
@@ -450,7 +468,7 @@ class EnvironmentService:
                 captured = CapturedObservation(
                     episode_id, state_version, captured_at, state_payload, frames, terminated=ended,
                 )
-                self._publish_prepared(captured, record=True, retain=True)
+                self._publish_prepared(captured, record=True, retain=True, sampled_step=sampled_step)
 
             self._snapshot_publisher.submit(publish_live)
             return None
@@ -461,35 +479,92 @@ class EnvironmentService:
             return f"{type(error).__name__}: {error}"
 
         def publish_frozen() -> None:
-            self._publish_prepared(captured, record=True, retain=True)
+            self._publish_prepared(captured, record=True, retain=True, sampled_step=sampled_step)
 
         self._snapshot_publisher.submit(publish_frozen)
         return None
 
     def _publish_prepared(self, captured: CapturedObservation, *, record: bool,
-                          retain: bool) -> dict:
+                          retain: bool, sampled_step: int | None) -> dict:
         captured = replace(captured, episode_id=self._info.episode_id)
-        result = self.snapshots.publish(captured, record=record, retain=retain)
+        result = self.snapshots.publish(captured, record=record, retain=retain, sampled_step=sampled_step)
         with self._state_lock:
             if captured.state_version > self._current_state_version:
                 self._current_state_version = captured.state_version
             self._publication_error = None
         return result
 
-    def _capture(self, request: CaptureRequest | None = None, *, record: bool = False) -> dict:
+    def _capture(self, request: CaptureRequest | None = None, *, record: bool = False,
+                 sample: bool = False) -> dict:
         request = request or CaptureRequest(high_resolution=False)
         captured = self.backend.capture(request.cameras, high_resolution=request.high_resolution)
-        return self._publish_capture(captured, record=record)
+        return self._publish_capture(captured, record=record, sample=sample)
 
-    def _publish_capture(self, captured: CapturedObservation, *, record: bool) -> dict:
+    def _publish_capture(self, captured: CapturedObservation, *, record: bool, sample: bool) -> dict:
         # Identity is owned by the bound service, not inferred from room numbers.
         captured = replace(captured, episode_id=self._info.episode_id)
-        result = self.snapshots.publish(captured, record=record, retain=True)
+        stride = self._image_stride
+        step = captured.state.get("native_steps", captured.state_version)
+        sampled_step = step if stride is not None and sample and step >= self._next_image_step and captured.cameras else None
+        result = self.snapshots.publish(captured, record=record, retain=stride is None or sampled_step is not None,
+                                        sampled_step=sampled_step)
+        if sampled_step is not None:
+            self._next_image_step = (sampled_step // stride + 1) * stride
+            self._last_sampled_step = sampled_step
         if "native_steps" in captured.state:
             self._last_published_step = captured.state["native_steps"]
         with self._state_lock:
             self._current_state_version = max(self._current_state_version, captured.state_version)
         return result
+
+    def _record_native_sample(self, captured: CapturedObservation) -> None:
+        """Record a sample captured inside a multi-step native command."""
+        stride = self._image_stride
+        step = captured.state.get("native_steps", captured.state_version)
+        sampled_step = step if stride is not None and step >= self._next_image_step and captured.cameras else None
+        if sampled_step is None:
+            return
+        self._next_image_step = (sampled_step // stride + 1) * stride
+        self._last_sampled_step = sampled_step
+        frozen = captured.freeze()
+        self._snapshot_publisher.submit(
+            lambda: self._publish_prepared(frozen, record=False, retain=True, sampled_step=sampled_step)
+        )
+
+    def _on_step(self, state) -> None:
+        with self._state_lock:
+            self._current_state_version = state.state_version
+        if self._image_stride is not None:
+            return
+        interval = self._info.environment.observation_interval_steps
+        if state.native_steps - self._last_published_step < interval:
+            return
+        self._last_published_step = state.native_steps
+        if self._capture_cameras is not None:
+            state_payload = state.model_dump(mode="json")
+            state_version = state.state_version
+            ended = state.ended
+            episode_id = self._info.episode_id
+            capture_cameras = self._capture_cameras
+
+            def publish_live() -> None:
+                captured_at, frames = capture_cameras(None)
+                captured = CapturedObservation(
+                    episode_id, state_version, captured_at, state_payload, frames, terminated=ended,
+                )
+                self._publish_prepared(captured, record=False, retain=True, sampled_step=None)
+
+            self._snapshot_publisher.submit(publish_live)
+            return
+        try:
+            frozen = self.backend.capture(None, high_resolution=False).freeze()
+        except Exception as error:  # noqa: BLE001 - acknowledged steps remain authoritative.
+            # Observation failure must not erase acknowledged physical execution.
+            self._set_publication_error(f"{type(error).__name__}: {error}")
+            return
+        self._snapshot_publisher.submit(
+            lambda: self._publish_prepared(frozen, record=False, retain=True, sampled_step=None)
+        )
 
     def _archive(self, data: dict) -> tuple[dict | None, str | None]:
         try:

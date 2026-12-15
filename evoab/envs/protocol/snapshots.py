@@ -153,6 +153,11 @@ class CapturedObservation:
         )
 
 
+def image_recording_stride(control_hz: float) -> int:
+    """Use the nearest native control step to a 400 ms sample period."""
+    return max(1, round(0.4 * control_hz))
+
+
 def _encode_frame(frame: CameraFrame) -> tuple[bytes, str, list[int]]:
     """Return image bytes, MIME type, and [height, width], avoiding re-encoding compressed inputs."""
     if frame.encoded_rgb is not None:
@@ -173,9 +178,10 @@ class SnapshotStore:
         self._latest: str | None = None
         self._latest_order: tuple[int, float] = (-1, -1.0)
         self._records: list[str] = []
+        self._samples: list[str] = []
 
     def publish(self, observation: CapturedObservation, *, record: bool = False,
-                retain: bool = True) -> dict:
+                retain: bool = True, sampled_step: int | None = None) -> dict:
         observation = observation.freeze()
         cameras = {}
         # Encoding and persistence run after copying; native buffers are no longer accessed.
@@ -200,6 +206,8 @@ class SnapshotStore:
             "state": dict(observation.state), "cameras": cameras,
             "terminated": observation.terminated, "truncated": observation.truncated,
         }
+        if sampled_step is not None:
+            manifest["sampled_step"] = sampled_step
         if observation.history:
             history = {}
             for name, samples in observation.history.items():
@@ -216,12 +224,17 @@ class SnapshotStore:
                     entries.append({"frame_id": sample.frame_id, "captured_at": sample.captured_at,
                                     "simulation_time_s": sample.simulation_time_s,
                                     "state_version": sample.state_version,
-                                    "rgb": self.artifacts.put_bytes(encoded, media_type, retain=retain)})
+                                    "rgb": self.artifacts.put_bytes(encoded, media_type,
+                                                                    retain=retain and sampled_step is None)})
                     seen.add(sample.frame_id)
                     previous = sample
                 history[name] = entries
             manifest["history"] = history
-        ref = self.artifacts.put_json(manifest, retain=retain)
+        if retain and sampled_step is not None and "history" in manifest:
+            archive = self.artifacts.put_json({key: value for key, value in manifest.items() if key != "history"})
+            ref = self.artifacts.put_json(manifest, retain=False)
+        else:
+            ref = archive = self.artifacts.put_json(manifest, retain=retain)
         snapshot_id = ref["artifact_id"]
         order = (observation.state_version, observation.captured_at)
         with self._lock:
@@ -230,7 +243,29 @@ class SnapshotStore:
                 self._latest_order = order
             if record:
                 self._records.append(snapshot_id)
-        return dict(manifest, snapshot_id=snapshot_id, manifest=ref)
+            if sampled_step is not None and cameras and self.artifacts.root is not None:
+                self._samples.append(archive["artifact_id"])
+            count = len(self._samples)
+        result = dict(manifest, snapshot_id=snapshot_id, manifest=ref)
+        if count:
+            result["sample_count"] = count
+        return result
+
+    def sampled_images(self, start: int) -> list[dict]:
+        """Resolve archived paths after the corresponding files are published."""
+        with self._lock:
+            if not 0 <= start <= len(self._samples):
+                raise LookupError("Invalid sample cursor")
+            ids = self._samples[start:]
+        samples = []
+        for snapshot_id in ids:
+            path = self.artifacts.local_path(snapshot_id)
+            manifest = self.artifacts.read_json(snapshot_id)
+            images = {name: str(self.artifacts.local_path(frame["rgb"]["artifact_id"]))
+                      for name, frame in manifest["cameras"].items()}
+            samples.append({"native_step": manifest["sampled_step"], "captured_at": manifest["captured_at"],
+                            "snapshot_ref": str(path), "image_paths": images})
+        return samples
 
     def get(self, snapshot_id: str) -> dict:
         try:

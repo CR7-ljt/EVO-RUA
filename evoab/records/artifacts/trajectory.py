@@ -22,6 +22,7 @@ EVENT_LABELS = {
     "SessionClosed": "Session Closed",
     "SessionStart": "Agent Run Started",
     "SessionEnd": "Agent Run Finished",
+    "observation_sampled": "Camera Observation",
     "native_outcome": "Environment Outcome",
     "run_summary": "Run Summary",
     "ErrorEvent": "Error",

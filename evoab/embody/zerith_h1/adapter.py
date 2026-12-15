@@ -69,6 +69,7 @@ class ZerithH1:
         self.episode_id, self.max_steps, self.seed = episode_id, max_steps, seed
         self.steps, self.ended = 0, False
         self.depth, self.renderer = depth, None
+        self._image_callback: Callable[[EnvironmentState], None] | None = None
         self.wheels = np.array([self.model.actuator(f"{side}_middle_wheel_joint").id for side in SIDES])
         for side, arm in self.planner.arms.items():
             home = [-.35, .18 if side == "left" else -.18, 0., -.6, 0., 0., .95]
@@ -99,6 +100,9 @@ class ZerithH1:
             control_frequency_hz=5, max_episode_steps=max_steps,
             metadata=metadata,
         )
+
+    def set_image_recording_callback(self, callback: Callable[[EnvironmentState], None] | None) -> None:
+        self._image_callback = callback
 
     def episode_identity(self):
         return ("Pick up the red block with a gripper and hold it above the table.",
@@ -257,6 +261,8 @@ class ZerithH1:
             diagnostics.update(reason=collision[0], collision_links=collision[1])
         accepted = reason is None and collision is None
         state = self.read_state()
+        if accepted and self._image_callback is not None:
+            self._image_callback(state)
         return StepReceipt(accepted=accepted, state=state, diagnostics=diagnostics,
                            execution_outcome=None if accepted else "partial", stop_confirmed=stopped)
 
@@ -293,7 +299,10 @@ class ZerithH1:
                 return contact, self.read_state()
         self.steps += 1
         self.ended = self.steps >= self.max_steps
-        return None, self.read_state()
+        state = self.read_state()
+        if self._image_callback is not None:
+            self._image_callback(state)
+        return None, state
 
     def _step_path(self, command: PathCommand) -> StepReceipt:
         if self.curobo_planner is None:

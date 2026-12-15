@@ -8,7 +8,7 @@ from evoab.envs.protocol.contracts import (
     ArmDescription, ArmState, CameraDescription, EnvironmentDescription,
     EnvironmentState, Pose, PoseCommand, RequestRejected, StateMeasurement, StepReceipt,
 )
-from evoab.envs.protocol.snapshots import CameraFrame, CapturedObservation
+from evoab.envs.protocol.snapshots import CameraFrame, CapturedObservation, image_recording_stride
 
 from .relative_action import BINDING_NAME, PROPRIOCEPTION, relative_command
 
@@ -55,7 +55,8 @@ class CalvinAdapter:
             control_frequency_hz=float(env.control_freq), max_episode_steps=max_steps,
             action_binding=BINDING_NAME,
             metadata={"control_constraints": "World-frame absolute TCP poses; gripper targets below 0.5 close, otherwise open.",
-                      "evaluation_protocol": "single_task", "observation_source": "native_calvin"})
+                      "evaluation_protocol": "single_task", "observation_source": "native_calvin",
+                      "image_recording_stride": image_recording_stride(env.control_freq)})
         from evoab.envs.robot_resources import add_robot_resources, urdf_kinematics
         model = urdf_kinematics(env.scene.data_path / robot.filename)
         model["control"] = {"base_position": list(robot.base_position),

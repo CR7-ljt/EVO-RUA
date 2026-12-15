@@ -57,8 +57,9 @@ ordered by priority. Each candidate includes these fields.
   `success_retries`, `duration_share`, and `failure_modes` (physical
   interaction failure modes only, excluding planner/API errors).
 - `success_reference` records `trajectory_file`, `start_step` and `end_step`
-  (`native_step` indices) for the same subtask in a verified full-episode
-  successful reference.
+  (`native_step` indices as the primary physical anchors), and `start_frame`
+  and `end_frame` (`observation_sampled` frame indices) for the same subtask in
+  a verified full-episode successful reference.
 
 Pass `taskname_subtasks.json` and the referenced successful trajectory segments
 to [EnvironmentSettingCode](../environment-setting-code/SKILL.md).

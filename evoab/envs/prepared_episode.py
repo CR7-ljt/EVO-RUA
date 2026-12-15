@@ -1,13 +1,14 @@
 """Lifecycle and acknowledged state for a prepared environment episode."""
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from evoab.records.artifacts.run import write_json_atomic
-from evoab.records.events import Event, NativeOutcome
+from evoab.records.events import Event, NativeOutcome, ObservationSampled
 from evoab.embody import ROBOT_BACKENDS
 from evoab.envs import check_episode_identity
 from evoab.envs.base import EpisodeOutcome
@@ -29,6 +30,8 @@ class Episode:
     def __init__(self, env, description, output, *, artifacts):
         self.env, self.description, self.output = env, description, Path(output)
         self.artifacts = artifacts
+        if description.environment.metadata.get("image_recording_stride") is not None:
+            self.artifacts.retain_images = False
         # The service owns the authoritative snapshot sequence.  The episode
         # keeps a local mirror so actor/perception/prompt consumers can
         # use local files after the first HTTP fetch instead of downloading the
@@ -41,6 +44,8 @@ class Episode:
         env.control.observe_state(self.state, description.environment.max_episode_steps)
         self.latest_feedback = None
         self.recent_observations = []
+        self._sample_cursor = 0
+        self._sample_lock = threading.Lock()
         self._emit_event: Callable[[Event], None] | None = None
         self.finished = False
         self.outcome = None
@@ -78,6 +83,23 @@ class Episode:
 
     def bind_events(self, emit: Callable[[Event], None]) -> None:
         self._emit_event = emit
+        self._sync_samples()
+
+    def _sync_samples(self, count: int | None = None) -> None:
+        if self._emit_event is None or "sampled_image_index" not in self.description.capabilities:
+            return
+        with self._sample_lock:
+            if count is not None and count <= self._sample_cursor:
+                return
+            try:
+                for item in self.env.sampled_images(self._sample_cursor):
+                    self._emit_event(ObservationSampled(**item))
+                    self._sample_cursor += 1
+                self.storage_errors.pop("sample_index", None)
+            except Exception as error:
+                # A failed evidence read can be retried independently of the action.
+                self.storage_errors["sample_index"] = str(error)
+                logger.warning("Could not index sampled images: %s", error)
 
     def publish(self, reply):
         self.state = reply.state_after
@@ -85,6 +107,7 @@ class Episode:
         self.latest_feedback = reply.feedback
         # Failed image publication cannot replace an acknowledged state with a stale one.
         self.latest_snapshot = reply.snapshot
+        self._sync_samples()
         self.recent_observations.append({"step_id": self.state.native_steps,
             "state": self.state.model_dump(mode="json"), "feedback": reply.feedback,
             "snapshot_id": None if reply.snapshot is None else reply.snapshot["snapshot_id"]})
@@ -97,6 +120,7 @@ class Episode:
         self.latest_feedback = reply.feedback
         if reply.snapshot is not None:
             self.latest_snapshot = reply.snapshot
+            self._sync_samples(reply.snapshot.get("sample_count", 0))
 
     def observation(self, cameras=None):
         """Resolve current RGB and same-frame calibration without replaying motion."""
@@ -150,6 +174,7 @@ class Episode:
         self.finished = True
         if self.finish_request:
             self.env.control.stop(self.finish_request["reason"], self.finish_request["summary"] or "Episode finalized.")
+        self._sync_samples()
         if self._emit_event is not None:
             try:
                 self._emit_event(NativeOutcome(outcome=self.outcome))

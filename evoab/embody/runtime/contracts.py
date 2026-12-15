@@ -21,6 +21,7 @@ from evoab.envs.protocol.contracts import (
     StepReceipt,
     Vector3,
 )
+from evoab.envs.protocol.snapshots import image_recording_stride
 
 
 class DispatchRefused(RuntimeError):
@@ -89,6 +90,8 @@ class RobotTopology(BaseModel):
             metadata["motion_execution"] = self.motion_execution
         if self.motion_parameters:
             metadata["motion_parameters"] = dict(self.motion_parameters)
+        if "image_recording_stride" not in metadata:
+            metadata["image_recording_stride"] = image_recording_stride(self.control_frequency_hz)
         camera_list = list(self.cameras) if cameras is None else list(cameras)
         return EnvironmentDescription(
             arms=[
