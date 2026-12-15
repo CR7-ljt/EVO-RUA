@@ -40,27 +40,29 @@ PIPER_DEFAULT_JOINTS: tuple[float, ...] = (0.0, 0.0, 0.0, 0.628319, 0.0, 0.0)
 PIPER_LOCK_JOINTS: dict[str, float] = {"joint7": 0.05, "joint8": 0.05}
 PIPER_GRASP_OFFSET_Z: float = 0.135
 
-# Standard cable-safe joint limits in radians (protects wrist camera USB + external 4-wire gripper harness).
+# Standard cable-safe joint limits in radians (protects wrist camera USB + external 4-wire gripper harness,
+# while permitting physical resting-cradle stop tolerances J2 >= -3 deg and J3 <= +5 deg).
 PIPER_CABLE_JOINT_LIMITS_RAD: dict[str, tuple[float, float]] = {
     "joint1": (math.radians(-140.0), math.radians(140.0)),
-    "joint2": (0.0, math.radians(170.0)),
-    "joint3": (math.radians(-160.0), 0.0),
+    "joint2": (math.radians(-3.0), math.radians(170.0)),
+    "joint3": (math.radians(-160.0), math.radians(5.0)),
     "joint4": (math.radians(-85.0), math.radians(85.0)),
     "joint5": (math.radians(-68.0), math.radians(68.0)),
     "joint6": (math.radians(-85.0), math.radians(85.0)),
 }
 
-# Link-local capsules (link_name, start_xyz, end_xyz, radius_m) fitted to Piper_ros CAD link meshes.
+# Link-local capsules (link_name, start_xyz, end_xyz, radius_m) fitted to Piper_ros CAD link meshes
+# (preserving the sculpted shoulder cradle pocket so folded resting poses J2~0, J3~0, J4~36 deg are collision-free).
 _PIPER_LINK_CAPSULES: tuple[
     tuple[str, tuple[float, float, float], tuple[float, float, float], float],
     ...,
 ] = (
     ("base_link", (-0.008, 0.0, 0.042), (-0.008, 0.0, 0.052), 0.038),
-    ("link1", (0.0, 0.0, -0.009), (0.0, 0.0, 0.001), 0.036),
-    ("link2", (0.0, -0.008, 0.0), (0.275, -0.015, 0.0), 0.046),
+    ("link1", (0.0, 0.0, -0.009), (0.0, 0.0, 0.001), 0.034),
+    ("link2", (0.030, -0.008, 0.0), (0.275, -0.015, 0.0), 0.042),
     ("link3", (0.0, -0.002, 0.0), (0.268, -0.002, 0.0), 0.035),
     ("link4", (0.005, -0.005, 0.0), (0.076, -0.052, 0.0), 0.032),
-    ("link5", (0.0, -0.006, -0.008), (0.0, -0.006, 0.004), 0.029),
+    ("link5", (0.0, -0.006, -0.008), (0.0, -0.006, 0.004), 0.025),
     ("link6", (0.0, 0.0, -0.006), (0.0, 0.0, -0.006), 0.021),
     ("gripper_base", (-0.004, -0.045, 0.033), (-0.004, 0.045, 0.033), 0.030),
     ("link7", (0.0, -0.064, 0.013), (0.0, -0.012, 0.013), 0.015),

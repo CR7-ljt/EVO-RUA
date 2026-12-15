@@ -473,6 +473,8 @@ class PiperCanDriver:
     def describe(self) -> RobotTopology:
         opening_models = {
             side: {
+                "kind": "affine_pad_gap_v1",
+                "closed_command": 0.0,
                 "command_offset_m": float(ch.gripper_closed_m),
                 "command_scale_m": float(ch.gripper_open_m - ch.gripper_closed_m),
                 "min_opening_m": float(ch.gripper_closed_m),

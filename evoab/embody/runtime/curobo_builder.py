@@ -188,6 +188,7 @@ def compose_multi_arm_urdf(
     robot_name: str = "composed_multi_arm",
     root_link: str = "world_base_link",
     resolve_mesh_paths: bool = True,
+    clamp_to_urdf_limits: bool = True,
     default_velocity: float = 3.14,
 ) -> ComposedUrdfInfo:
     """Mount 1..N single-arm URDF trees onto ``root_link`` to form one unified URDF."""
@@ -281,8 +282,9 @@ def compose_multi_arm_urdf(
                     lo_f, hi_f = limit_overrides[orig_jname]
                     if limit_el is None:
                         limit_el = ET.SubElement(joint, "limit", {"effort": "100", "velocity": f"{default_velocity:g}"})
-                    if jtype == "continuous":
-                        joint.set("type", "revolute")
+                    if jtype == "continuous" or not clamp_to_urdf_limits:
+                        if jtype == "continuous":
+                            joint.set("type", "revolute")
                         eff_lo, eff_hi = lo_f, hi_f
                     else:
                         u_lo = float(limit_el.attrib["lower"]) if "lower" in limit_el.attrib else lo_f

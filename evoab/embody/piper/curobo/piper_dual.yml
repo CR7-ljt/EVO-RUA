@@ -20,32 +20,30 @@ robot_cfg:
         radius: 0.038
       left_link1:
       - center: [0.0, 0.0, -0.009]
-        radius: 0.036
+        radius: 0.034
       - center: [0.0, 0.0, 0.001]
-        radius: 0.036
+        radius: 0.034
       left_link2:
-      - center: [0.0, -0.008, 0.0]
-        radius: 0.046
-      - center: [0.0275, -0.0087, 0.0]
-        radius: 0.046
-      - center: [0.055, -0.0094, 0.0]
-        radius: 0.046
-      - center: [0.0825, -0.0101, 0.0]
-        radius: 0.046
-      - center: [0.11, -0.0108, 0.0]
-        radius: 0.046
-      - center: [0.1375, -0.0115, 0.0]
-        radius: 0.046
-      - center: [0.165, -0.0122, 0.0]
-        radius: 0.046
-      - center: [0.1925, -0.0129, 0.0]
-        radius: 0.046
-      - center: [0.22, -0.0136, 0.0]
-        radius: 0.046
-      - center: [0.2475, -0.0143, 0.0]
-        radius: 0.046
+      - center: [0.03, -0.008, 0.0]
+        radius: 0.042
+      - center: [0.057222, -0.008778, 0.0]
+        radius: 0.042
+      - center: [0.084444, -0.009556, 0.0]
+        radius: 0.042
+      - center: [0.111667, -0.010333, 0.0]
+        radius: 0.042
+      - center: [0.138889, -0.011111, 0.0]
+        radius: 0.042
+      - center: [0.166111, -0.011889, 0.0]
+        radius: 0.042
+      - center: [0.193333, -0.012667, 0.0]
+        radius: 0.042
+      - center: [0.220556, -0.013444, 0.0]
+        radius: 0.042
+      - center: [0.247778, -0.014222, 0.0]
+        radius: 0.042
       - center: [0.275, -0.015, 0.0]
-        radius: 0.046
+        radius: 0.042
       left_link3:
       - center: [0.0, -0.002, 0.0]
         radius: 0.035
@@ -88,9 +86,9 @@ robot_cfg:
         radius: 0.032
       left_link5:
       - center: [0.0, -0.006, -0.008]
-        radius: 0.029
+        radius: 0.025
       - center: [0.0, -0.006, 0.004]
-        radius: 0.029
+        radius: 0.025
       left_link6:
       - center: [0.0, 0.0, -0.006]
         radius: 0.021
@@ -144,32 +142,30 @@ robot_cfg:
         radius: 0.038
       right_link1:
       - center: [0.0, 0.0, -0.009]
-        radius: 0.036
+        radius: 0.034
       - center: [0.0, 0.0, 0.001]
-        radius: 0.036
+        radius: 0.034
       right_link2:
-      - center: [0.0, -0.008, 0.0]
-        radius: 0.046
-      - center: [0.0275, -0.0087, 0.0]
-        radius: 0.046
-      - center: [0.055, -0.0094, 0.0]
-        radius: 0.046
-      - center: [0.0825, -0.0101, 0.0]
-        radius: 0.046
-      - center: [0.11, -0.0108, 0.0]
-        radius: 0.046
-      - center: [0.1375, -0.0115, 0.0]
-        radius: 0.046
-      - center: [0.165, -0.0122, 0.0]
-        radius: 0.046
-      - center: [0.1925, -0.0129, 0.0]
-        radius: 0.046
-      - center: [0.22, -0.0136, 0.0]
-        radius: 0.046
-      - center: [0.2475, -0.0143, 0.0]
-        radius: 0.046
+      - center: [0.03, -0.008, 0.0]
+        radius: 0.042
+      - center: [0.057222, -0.008778, 0.0]
+        radius: 0.042
+      - center: [0.084444, -0.009556, 0.0]
+        radius: 0.042
+      - center: [0.111667, -0.010333, 0.0]
+        radius: 0.042
+      - center: [0.138889, -0.011111, 0.0]
+        radius: 0.042
+      - center: [0.166111, -0.011889, 0.0]
+        radius: 0.042
+      - center: [0.193333, -0.012667, 0.0]
+        radius: 0.042
+      - center: [0.220556, -0.013444, 0.0]
+        radius: 0.042
+      - center: [0.247778, -0.014222, 0.0]
+        radius: 0.042
       - center: [0.275, -0.015, 0.0]
-        radius: 0.046
+        radius: 0.042
       right_link3:
       - center: [0.0, -0.002, 0.0]
         radius: 0.035
@@ -212,9 +208,9 @@ robot_cfg:
         radius: 0.032
       right_link5:
       - center: [0.0, -0.006, -0.008]
-        radius: 0.029
+        radius: 0.025
       - center: [0.0, -0.006, 0.004]
-        radius: 0.029
+        radius: 0.025
       right_link6:
       - center: [0.0, 0.0, -0.006]
         radius: 0.021
