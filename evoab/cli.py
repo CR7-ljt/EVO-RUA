@@ -172,6 +172,7 @@ def build_parser(integration_spec=None) -> argparse.ArgumentParser:
     # Resource commands are dispatched before this parser runs (see main); listed here for --help.
     subparsers.add_parser("images", help="Pull, check, list and remove benchmark images", add_help=False)
     subparsers.add_parser("robots", help="List robots or inspect a prepared robot service", add_help=False)
+    subparsers.add_parser("rl-sop", help="Train a RoboDojo local policy from an RLSetting", add_help=False)
     for name, text in WORKBENCH_COMMANDS.items():
         subparsers.add_parser(name, help=text, add_help=False)
     return parser
@@ -189,6 +190,9 @@ def main(argv=None, *, _supervised=False) -> None:
     if argv and argv[0] == "images":
         from evoab.apps.workbench.images import main as images_main
         raise SystemExit(images_main(argv[1:]))
+    if argv and argv[0] == "rl-sop":
+        from evoab.tools.rl_sop.cli import main as rl_sop_main
+        raise SystemExit(rl_sop_main(argv[1:]))
     if argv and argv[0] in WORKBENCH_COMMANDS:
         from evoab.apps.workbench.cli import main as workbench_main
         raise SystemExit(workbench_main(argv))

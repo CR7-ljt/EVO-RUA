@@ -58,6 +58,13 @@
     task-level `end_flag` isolation, and render flushing in
     `docs/agent_skills/environment-setting-code/SKILL.md` and
     `docs/benchmarks.md`.
+  - Migrate the RoboDojo `RL_SOP` reverse-curriculum PPO training engine
+    (`evoab/servers/training/`, `evoab/tools/rl_sop/`, `evoab rl-sop` CLI, and
+    `scripts/validation/rl_sop.py`) onto the lean `stable` architecture without
+    legacy runtime/event coupling, add `--allow-draft` smoke-training support,
+    propagate `action_primitive` and `observation_columns` / `action_columns`
+    into the exported policy manifest, and expose `stable-baselines3` under the
+    optional `training` dependency extra in `pyproject.toml` and `evoab-runtime`.
 
 - Extend cuRobo 2.0 multi-seed IK and `wholepath` collision-free trajectory
   planning to **Galaxea R1 Lite** (`evoab/embody/r1_lite/`) and **Zerith H1

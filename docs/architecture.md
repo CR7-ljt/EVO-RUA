@@ -35,13 +35,13 @@ evoab/
 │   ├── loop.py      the model loop over robot tools
 │   ├── client.py    thin OpenAI-compatible SDK client
 │   └── context/     prompt assembly and per-turn state/observation context
-├── tools/       System 1: model-visible tools (gripper, scene, episode)
+├── tools/       System 1: model-visible tools (gripper, scene, episode, rl_sop)
 ├── runtime/     synchronous ToolExecutor and episode stop control
 ├── envs/        Simulation benchmarks and shared episode integration
 │   ├── protocol/    the environment HTTP v4 protocol (snapshots, receipts)
 │   └── docker/      benchmark images (pull) and containers (start)
 ├── embody/      robot targets, uniform System 0 runtime (`runtime/`), sim/hardware drivers and kinematics
-├── servers/     shared HTTP hosting utilities for environment and robot services
+├── servers/     shared HTTP hosting utilities and isolated RoboDojo policy training (`training/`)
 ├── records/     artifacts, logging and direct JSONL events (`trajectory.jsonl`)
 ├── apps/        workbench CLI (`images`, `benchmarks`, `robots`)
 └── resources/   prompts the robot agent reads at run time
@@ -244,6 +244,7 @@ python scripts/validation/uniform_robot_runtime.py      # uniform RobotEpisodeAd
 python scripts/validation/curobo_motion_planner.py      # optional MotionPlanner/cuRobo slot, wholepath Dora execution, zero-GPU safety
 python scripts/validation/body_motion.py                # body tools and receipts; set H1_NATIVE_ROOT for MuJoCo limit checks
 python scripts/validation/episode_stop.py               # terminal rounds, stop control, receipt reconciliation
+python scripts/validation/rl_sop.py                     # scene-disjoint RL_SOP curriculum, draft/ready contracts and worker diagnostics
 python scripts/validation/tool_context.py               # model request window, retries and maintained state
 python scripts/validation/build_network_and_artifacts.py
 ```
