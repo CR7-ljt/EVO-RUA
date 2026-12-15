@@ -266,3 +266,24 @@ RoboDojo simulator instance and returns a training binding implementing:
   rollouts from full-task `end_flag` termination on custom layouts) and returns
   `(observation, terminated, truncated)`.
 - `close()`: releases simulator resources.
+
+Install the optional training dependencies on the simulator host
+(`pip install -e '.[training]'` or `evoab-runtime[training]`) and run the
+standalone training CLI:
+
+```bash
+evoab rl-sop taskname_subname_RLSetting.json --stop-success-rate 0.95 --device cuda
+```
+
+By default, `evoab rl-sop` requires a `status: "ready"` setting with at least
+20 distinct scenes and 50 start and terminal samples per scene and stage. Pass
+`--allow-draft` (and optionally `--ppo-n-steps` / `--updates-per-block`) for a
+small-scale `draft` smoke run (`>= 2` scenes, `>= 1` sample per stage;
+`synthetic_example` data is always rejected).
+
+Twenty percent of the layouts (at least one scene in `draft` mode) are held out
+consistently across stages for fixed-seed validation. After every PPO training
+block, the worker re-evaluates all open stages with the same current weights
+before promoting to the previous stage. Passing runs write `policy.zip` and
+`taskname_subname.json` (recording `action_primitive`, `actor_io` observation
+and action columns, entry conditions, hashes, and per-stage validation scores).

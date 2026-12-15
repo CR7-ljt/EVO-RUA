@@ -4,10 +4,12 @@ Adapted from A2R's contact RL paired evaluation and success-gated curriculum
 on A800. The seed derivation is from A2R's OmniReset groups.py at 72bb2041.
 """
 
+from __future__ import annotations
+
+import hashlib
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
-import hashlib
 from typing import Literal
 
 
